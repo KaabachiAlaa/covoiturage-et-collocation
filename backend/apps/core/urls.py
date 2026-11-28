@@ -1,6 +1,6 @@
 from django.urls import path
 from .auth_views import (
-    ApproveDriverView, CarProfileView, ChangePasswordView, DriverProfileView, LoginView, LogoutAllView, PendingDriversView,
+    ApproveDriverView, CarProfileView, ChangePasswordView, DriverProfileView, DriverReviewDetailsView, LoginView, LogoutAllView, PendingDriversView,
     LogoutView, ProfileView, PublicDriverProfileView, RefreshView, RegisterView,
 )
 from .media_views import ProfileImageView
@@ -55,6 +55,7 @@ urlpatterns = [
     path("users/<str:user_id>/driver-profile", DriverProfileView.as_view()),
     path("users/<str:user_id>/driver-profile/car", CarProfileView.as_view()),
     path("moderator/driver-requests/pending", PendingDriversView.as_view()),
+    path("moderator/driver-requests/<str:driver_id>", DriverReviewDetailsView.as_view()),
     path("moderator/driver-requests/<str:driver_id>/<str:action>", ApproveDriverView.as_view(), name="driver-review"),
     path("rides/search", RideSearchView.as_view()),
     path("rides", RideCollectionView.as_view()),

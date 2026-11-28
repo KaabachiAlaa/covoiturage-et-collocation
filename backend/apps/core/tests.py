@@ -166,8 +166,6 @@ class CarpoolApiTests(TestCase):
         admin = self.create_user("+21620000021")
         admin_group, _ = Group.objects.get_or_create(name="Admin")
         admin.groups.add(admin_group)
-        admin.is_staff = True
-        admin.save(update_fields=["is_staff"])
         self.authenticate(admin)
 
         response = self.client.post(
@@ -182,6 +180,8 @@ class CarpoolApiTests(TestCase):
         current_profile = self.client.get("/api/Profile").data["data"]
         self.assertTrue(current_profile["isAdmin"])
         self.assertTrue(current_profile["canModerate"])
+        pending = self.client.get("/api/moderator/driver-requests/pending")
+        self.assertEqual(pending.status_code, 200)
 
         existing_admin = self.create_user("+21620000022")
         existing_admin.groups.add(admin_group)
@@ -189,6 +189,29 @@ class CarpoolApiTests(TestCase):
         self.authenticate(existing_admin)
         existing_profile = self.client.get("/api/Profile/driver")
         self.assertEqual(existing_profile.data["data"]["status"], DriverProfile.Status.APPROVED)
+
+    def test_driver_moderation_dashboard_returns_paged_details_and_uses_profile_id(self):
+        admin = self.create_user("+21620000023")
+        admin.is_staff = True
+        admin.save(update_fields=["is_staff"])
+        driver = self.create_user("+21620000024")
+        profile = DriverProfile.objects.create(user=driver)
+        self.authenticate(admin)
+
+        queue = self.client.get("/api/moderator/driver-requests/pending?page=1&pageSize=10")
+        self.assertEqual(queue.status_code, 200)
+        self.assertEqual(queue.data["data"]["totalCount"], 1)
+        self.assertEqual(queue.data["data"]["items"][0]["driverProfileId"], profile.pk)
+
+        details = self.client.get(f"/api/moderator/driver-requests/{profile.pk}")
+        self.assertEqual(details.status_code, 200)
+        self.assertEqual(details.data["data"]["profileId"], profile.pk)
+        self.assertEqual(details.data["data"]["fullName"], driver.full_name)
+
+        approved = self.client.post(f"/api/moderator/driver-requests/{profile.pk}/approve")
+        self.assertEqual(approved.status_code, 200)
+        profile.refresh_from_db()
+        self.assertEqual(profile.status, DriverProfile.Status.APPROVED)
 
     def test_driver_onboarding_and_admin_approval(self):
         driver = self.create_user("+21620000012")

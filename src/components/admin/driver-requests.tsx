@@ -11,7 +11,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
-import { driverModerationService } from "@/services/users.service"
+import { driverModerationService, usersService } from "@/services/users.service"
 import { getErrorDetail, getErrorMessage, refreshAccessToken, resolveMediaUrl } from "@/services/api-client"
 import { decodeClaims } from "@/services/token-store"
 import type { DriverReviewDetails } from "@/types/user"
@@ -106,9 +106,15 @@ export function DriverRequests() {
   const [page, setPage] = useState(1)
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const { data: token, isLoading: checkingSession, mutate: refreshSession } = useSWR("driver-moderation-session", refreshAccessToken, { shouldRetryOnError: false })
+  const { data: profile, isLoading: checkingRole, mutate: refreshProfile } = useSWR(token ? ["driver-moderation-profile", token] : null, () => usersService.getProfile(), { shouldRetryOnError: false })
   const claims = useMemo(() => decodeClaims(token ?? null), [token])
-  const allowed = claims?.roles.some((role) => ["Admin", "Moderator"].includes(role)) ?? false
+  const allowed = profile?.canModerate ?? false
   const { data, error, isLoading, mutate } = useSWR(allowed ? ["pending-driver-requests", page] : null, () => driverModerationService.getPending(page, PAGE_SIZE), { keepPreviousData: true })
+
+  async function refreshAccess() {
+    const refreshedToken = await refreshSession()
+    if (refreshedToken) await refreshProfile()
+  }
   const selected = data?.items.find((driver) => driver.driverProfileId === selectedId)
 
   function refreshRequests() {
@@ -128,8 +134,8 @@ export function DriverRequests() {
           {allowed && <Button variant="outline" onClick={() => void mutate()} disabled={isLoading}><RefreshCw data-icon="inline-start" className={isLoading ? "animate-spin" : ""} />Actualiser</Button>}
         </header>
 
-        {checkingSession && !token ? <Card><CardContent className="flex flex-col gap-3 p-6"><Skeleton className="h-6 w-48" /><Skeleton className="h-20 w-full" /></CardContent></Card> : !allowed ? (
-          <Alert variant="destructive"><ShieldAlert data-icon="inline-start" /><AlertTitle>Accès réservé</AlertTitle><AlertDescription>{claims ? "Votre compte ne possède pas le rôle Admin ou Moderator requis." : "Connectez-vous avec un compte administrateur ou modérateur pour consulter les demandes."}</AlertDescription><Button variant="outline" size="sm" className="mt-3 w-fit" onClick={() => void refreshSession()}><RefreshCw data-icon="inline-start" />Vérifier la session</Button></Alert>
+        {(checkingSession && !token) || (token && checkingRole && !profile) ? <Card><CardContent className="flex flex-col gap-3 p-6"><Skeleton className="h-6 w-48" /><Skeleton className="h-20 w-full" /></CardContent></Card> : !allowed ? (
+          <Alert variant="destructive"><ShieldAlert data-icon="inline-start" /><AlertTitle>Accès réservé</AlertTitle><AlertDescription>{claims ? "Votre compte ne possède pas le rôle Admin ou Moderator requis." : "Connectez-vous avec un compte administrateur ou modérateur pour consulter les demandes."}</AlertDescription><Button variant="outline" size="sm" className="mt-3 w-fit" onClick={() => void refreshAccess()}><RefreshCw data-icon="inline-start" />Vérifier la session</Button></Alert>
         ) : error ? (
           <Alert variant="destructive"><ShieldAlert data-icon="inline-start" /><AlertTitle>Chargement impossible</AlertTitle><AlertDescription>{getErrorMessage(error)} {getErrorDetail(error)}</AlertDescription><Button variant="outline" size="sm" className="mt-3 w-fit" onClick={() => void mutate()}><RefreshCw data-icon="inline-start" />Réessayer</Button></Alert>
         ) : (

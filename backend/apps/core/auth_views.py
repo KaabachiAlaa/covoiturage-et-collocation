@@ -199,20 +199,73 @@ class PublicDriverProfileView(ApiView):
         return ok({"userId": str(profile.user_id), "fullName": profile.user.full_name, "status": profile.status})
 
 
+def can_moderate_drivers(user):
+    return user.is_staff or user.is_superuser or user.groups.filter(name__in=["Admin", "Moderator"]).exists()
+
+
+def driver_review_data(profile):
+    car = getattr(profile, "car", None)
+    return {
+        "profileId": profile.pk,
+        "fullName": profile.user.full_name,
+        "phoneNumber": profile.user.phone,
+        "driverStatus": profile.status,
+        "driverLicenseExpiryDate": profile.license_expiry_date.isoformat() if profile.license_expiry_date else None,
+        "profileCreationDate": profile.created_at.isoformat(),
+        "driverPhoto": profile.profile_photo.url if profile.profile_photo else None,
+        "driverLicenseFront": profile.driver_license_front.url if profile.driver_license_front else None,
+        "driverLicenseBack": profile.driver_license_back.url if profile.driver_license_back else None,
+        "model": car.model if car else None,
+        "color": car.color if car else None,
+        "plate": car.plate if car else None,
+        "numOfSeats": car.num_of_seats if car else None,
+        "carPhoto": car.car_photo.url if car and car.car_photo else None,
+        "carLicenseFront": car.car_license_front.url if car and car.car_license_front else None,
+        "carLicenseBack": car.car_license_back.url if car and car.car_license_back else None,
+        "carLicenseExpiryDate": car.license_expiry_date.isoformat() if car and car.license_expiry_date else None,
+    }
+
+
+def get_driver_profile(driver_id):
+    from django.core.exceptions import ValidationError
+    from .models import DriverProfile
+    try:
+        profile_id = int(driver_id)
+    except (TypeError, ValueError):
+        profile_id = None
+    if profile_id is not None:
+        return DriverProfile.objects.filter(pk=profile_id).first()
+    try:
+        return DriverProfile.objects.filter(user_id=driver_id).first()
+    except (ValidationError, ValueError):
+        return None
+
+
+class DriverReviewDetailsView(ApiView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, driver_id):
+        if not can_moderate_drivers(request.user):
+            return ok({"message": "Administrator access is required."}, status=status.HTTP_403_FORBIDDEN)
+        profile = get_driver_profile(driver_id)
+        if profile is None:
+            return ok({"message": "Driver profile not found."}, status=status.HTTP_404_NOT_FOUND)
+        return ok(driver_review_data(profile))
+
+
 class ApproveDriverView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, driver_id, action):
         from .models import DriverProfile
-        if not (request.user.is_staff or request.user.is_superuser):
+        if not can_moderate_drivers(request.user):
             return ok({"message": "Administrator access is required."}, status=status.HTTP_403_FORBIDDEN)
-        try:
-            profile = DriverProfile.objects.get(user_id=driver_id)
-        except DriverProfile.DoesNotExist:
+        profile = get_driver_profile(driver_id)
+        if profile is None:
             return ok({"message": "Driver profile not found."}, status=status.HTTP_404_NOT_FOUND)
         profile.status = DriverProfile.Status.APPROVED if action == "approve" else DriverProfile.Status.REJECTED
         profile.save(update_fields=["status", "updated_at"])
-        return ok({"userId": str(profile.user_id), "status": profile.status})
+        return ok({"userId": str(profile.user_id), "driverProfileId": profile.pk, "status": profile.status})
 
 
 class PendingDriversView(ApiView):
@@ -220,10 +273,20 @@ class PendingDriversView(ApiView):
 
     def get(self, request):
         from .models import DriverProfile
-        if not (request.user.is_staff or request.user.is_superuser):
+        if not can_moderate_drivers(request.user):
             return ok({"message": "Administrator access is required."}, status=status.HTTP_403_FORBIDDEN)
         rows = DriverProfile.objects.filter(status=DriverProfile.Status.PENDING).select_related("user").order_by("created_at")
-        return ok([{"userId": str(row.user_id), "fullName": row.user.full_name, "phoneNumber": row.user.phone, "status": row.status} for row in rows])
+        page = max(int(request.query_params.get("Page", request.query_params.get("page", 1))), 1)
+        page_size = min(max(int(request.query_params.get("PageSize", request.query_params.get("pageSize", 10))), 1), 100)
+        total = rows.count()
+        items = rows[(page - 1) * page_size:page * page_size]
+        return ok({
+            "items": [{"driverProfileId": row.pk, "fullName": row.user.full_name, "phoneNumber": row.user.phone,
+                       "createdAt": row.created_at.isoformat(), "driverPhoto": row.profile_photo.url if row.profile_photo else None}
+                      for row in items],
+            "page": page, "pageSize": page_size, "totalCount": total,
+            "totalPages": (total + page_size - 1) // page_size,
+        })
 
 
 class ChangePasswordView(ApiView):
