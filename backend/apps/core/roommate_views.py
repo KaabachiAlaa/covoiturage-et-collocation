@@ -65,14 +65,18 @@ class RoommateSearchView(ApiView):
 
     def get(self, request):
         qs = RoommateProfile.objects.filter(discoverable=True).exclude(user=request.user).select_related("user")
-        city = request.query_params.get("city")
+        params = {key.lower(): value for key, value in request.query_params.items()}
+        city = params.get("city")
         if city:
             qs = qs.filter(city__iexact=city.strip())
         own = getattr(request.user, "roommate_profile", None)
         if own:
             qs = qs.filter(min_monthly_budget__lte=own.max_monthly_budget, max_monthly_budget__gte=own.min_monthly_budget)
-        page = max(int(request.query_params.get("page", 1)), 1)
-        size = min(max(int(request.query_params.get("pageSize", 20)), 1), 100)
+        try:
+            page = max(int(params.get("page", 1)), 1)
+            size = min(max(int(params.get("pagesize", 20)), 1), 100)
+        except (TypeError, ValueError):
+            return ok({"message": "Page and pageSize must be integers."}, status=status.HTTP_400_BAD_REQUEST)
         total = qs.count()
         rows = list(qs.order_by("city", "user__full_name")[(page - 1) * size:page * size])
         return ok({"items": [profile_data(row) for row in rows], "page": page, "pageSize": size, "totalCount": total, "totalPages": (total + size - 1) // size})

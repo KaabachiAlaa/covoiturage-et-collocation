@@ -36,10 +36,15 @@ class ListingView(ApiView):
             if listing.status != ColocationListing.Status.PUBLISHED and (not request.user.is_authenticated or listing.owner_id != request.user.id):
                 return ok({"message": "Listing not found."}, status=status.HTTP_404_NOT_FOUND)
             return ok(listing_json(listing))
-        qs = ColocationListing.objects.filter(status=ColocationListing.Status.PUBLISHED).select_related("owner").prefetch_related("rooms")
-        city = request.query_params.get("city")
-        minimum = request.query_params.get("minRent")
-        maximum = request.query_params.get("maxRent")
+        params = {key.lower(): value for key, value in request.query_params.items()}
+        mine = str(params.get("mine", "false")).lower() in {"true", "1", "yes"}
+        if mine and not request.user.is_authenticated:
+            return ok({"message": "Authentication is required to view your listings."}, status=status.HTTP_401_UNAUTHORIZED)
+        qs = ColocationListing.objects.filter(owner=request.user) if mine else ColocationListing.objects.filter(status=ColocationListing.Status.PUBLISHED)
+        qs = qs.select_related("owner").prefetch_related("rooms")
+        city = params.get("city")
+        minimum = params.get("minrent") or params.get("min_rent")
+        maximum = params.get("maxrent") or params.get("max_rent")
         if city:
             qs = qs.filter(city__iexact=city.strip())
         if minimum:
@@ -47,8 +52,11 @@ class ListingView(ApiView):
         if maximum:
             qs = qs.filter(monthly_rent__lte=maximum)
         qs = qs.order_by("-created_at")
-        page = max(int(request.query_params.get("page", 1)), 1)
-        size = min(max(int(request.query_params.get("pageSize", 20)), 1), 100)
+        try:
+            page = max(int(params.get("page", 1)), 1)
+            size = min(max(int(params.get("pagesize", 20)), 1), 100)
+        except (TypeError, ValueError):
+            return ok({"message": "Page and pageSize must be integers."}, status=status.HTTP_400_BAD_REQUEST)
         total = qs.count()
         rows = list(qs[(page - 1) * size:page * size])
         return ok({"items": [listing_json(row) for row in rows], "page": page, "pageSize": size, "totalCount": total, "totalPages": (total + size - 1) // size})
@@ -186,7 +194,7 @@ class ColocationRequestsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        direction = request.query_params.get("direction", "sent")
+        direction = next((value for key, value in request.query_params.items() if key.lower() == "direction"), "sent")
         qs = ColocationRequest.objects.filter(listing__owner=request.user) if direction == "received" else ColocationRequest.objects.filter(applicant=request.user)
         qs = qs.select_related("listing", "listing__owner", "applicant", "room").order_by("-created_at")
         return ok([{"id": row.pk, "applicantId": str(row.applicant_id), "applicantName": row.applicant.full_name, "listing": listing_json(row.listing, False), "room": room_json(row.room) if row.room else None, "message": row.message, "status": row.status} for row in qs])

@@ -1,7 +1,7 @@
 "use client"
 
 import Link from "next/link"
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import useSWR from "swr"
 import { toast } from "sonner"
 import { ArrowLeft, BedDouble, CalendarDays, Check, Home, Loader2, Plus, Search, Users } from "lucide-react"
@@ -18,18 +18,31 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { colocationsService } from "@/services/colocations.service"
 import { getErrorMessage } from "@/services/api-client"
-import type { ColocationRequest, RoommateProfile } from "@/types/colocation"
+import { tokenStore } from "@/services/token-store"
+import { usersService } from "@/services/users.service"
+import { ListingRequestDialog } from "@/components/colocation/listing-request-dialog"
+import { MyListingsPanel } from "@/components/colocation/my-listings-panel"
+import { RoommateRequestDialog } from "@/components/colocation/roommate-request-dialog"
+import type { ColocationListing, ColocationRequest, RoommateProfile } from "@/types/colocation"
 
 function formatDate(value?: string | null) {
   if (!value) return "Date flexible"
   return new Intl.DateTimeFormat("fr-TN", { dateStyle: "medium" }).format(new Date(value))
 }
 
+function hasSession() {
+  return Boolean(tokenStore.getAccessToken() || tokenStore.getRefreshToken())
+}
+
 function ErrorNotice({ error }: { error: unknown }) {
   return <Alert variant="destructive"><AlertTitle>Une erreur est survenue</AlertTitle><AlertDescription>{getErrorMessage(error)}</AlertDescription></Alert>
 }
 
-function ListingCard({ listing, onRequest }: { listing: import("@/types/colocation").ColocationListing; onRequest: () => void }) {
+function LoginRequired() {
+  return <Card><CardContent className="flex flex-col items-center p-8 text-center"><h2 className="text-lg font-semibold">Connexion requise</h2><p className="mt-2 text-sm text-muted-foreground">Connectez-vous pour gérer vos annonces, votre profil ou vos demandes.</p><Button asChild className="mt-5"><Link href="/connexion">Se connecter</Link></Button></CardContent></Card>
+}
+
+function ListingCard({ listing, isOwner, onRequest }: { listing: ColocationListing; isOwner: boolean; onRequest: () => void }) {
   return (
     <Card className="flex h-full flex-col border-border/70 shadow-sm">
       <CardHeader>
@@ -48,7 +61,7 @@ function ListingCard({ listing, onRequest }: { listing: import("@/types/colocati
       </CardContent>
       <CardFooter className="flex items-center justify-between border-t border-border/60 pt-5">
         <p className="text-lg font-semibold">{listing.monthlyRent} <span className="text-sm font-normal text-muted-foreground">TND / mois</span></p>
-        <Button size="sm" onClick={onRequest}>Demander</Button>
+        {isOwner ? <Badge variant="outline">Votre annonce</Badge> : <Button size="sm" onClick={onRequest}>Voir et demander</Button>}
       </CardFooter>
     </Card>
   )
@@ -132,63 +145,47 @@ export function ColocationExplorer() {
   const [activeTab, setActiveTab] = useState("listings")
   const [cityDraft, setCityDraft] = useState("")
   const [cityFilter, setCityFilter] = useState("")
+  const [minRent, setMinRent] = useState("")
   const [maxRent, setMaxRent] = useState("")
+  const [minRentDraft, setMinRentDraft] = useState("")
+  const [maxRentDraft, setMaxRentDraft] = useState("")
+  const [listingPage, setListingPage] = useState(1)
   const [listingFormOpen, setListingFormOpen] = useState(false)
+  const [selectedListing, setSelectedListing] = useState<ColocationListing | null>(null)
+  const [selectedRoommate, setSelectedRoommate] = useState<RoommateProfile | null>(null)
   const [roommateCity, setRoommateCity] = useState("")
   const [roommateError, setRoommateError] = useState("")
-  const [busyRequest, setBusyRequest] = useState<string | null>(null)
-  const listingKey = ["colocation-listings", cityFilter, maxRent]
+  const isAuthenticated = useSyncExternalStore(tokenStore.subscribe, hasSession, () => false)
+  const { data: profile, error: profileError } = useSWR(isAuthenticated ? "colocation-current-user" : null, () => usersService.getProfile())
+  const listingKey = ["colocation-listings", cityFilter, minRent, maxRent, listingPage]
   const { data: listings, error: listingsError, isLoading: listingsLoading, mutate: mutateListings } = useSWR(
     listingKey,
-    () => colocationsService.listings({ city: cityFilter || undefined, maxRent: maxRent ? Number(maxRent) : undefined, page: 1, pageSize: 30 }),
+    () => colocationsService.listings({ city: cityFilter || undefined, minRent: minRent ? Number(minRent) : undefined, maxRent: maxRent ? Number(maxRent) : undefined, page: listingPage, pageSize: 30 }),
   )
-  const { data: roommateProfile, mutate: mutateProfile } = useSWR(
-    activeTab === "roommates" ? "roommate-profile" : null,
+  const { data: myListings, error: myListingsError, isLoading: myListingsLoading, mutate: mutateMyListings } = useSWR(
+    activeTab === "my-listings" && isAuthenticated ? "my-colocation-listings" : null,
+    () => colocationsService.listings({ mine: true, page: 1, pageSize: 50 }),
+  )
+  const { data: roommateProfile, error: roommateProfileError, mutate: mutateProfile } = useSWR(
+    activeTab === "roommates" && isAuthenticated ? "roommate-profile" : null,
     () => colocationsService.roommateProfile(),
   )
   const { data: roommates, error: roommatesError, isLoading: roommatesLoading, mutate: mutateRoommates } = useSWR(
-    activeTab === "roommates" ? ["roommate-search", roommateCity] : null,
+    activeTab === "roommates" && isAuthenticated ? ["roommate-search", roommateCity] : null,
     () => colocationsService.roommates(roommateCity || undefined),
   )
   const { data: sentListingRequests, error: sentError, mutate: mutateSent } = useSWR(
-    activeTab === "requests" ? "colocation-requests-sent" : null,
+    activeTab === "requests" && isAuthenticated ? "colocation-requests-sent" : null,
     () => colocationsService.listingRequests("sent"),
   )
   const { data: receivedListingRequests, error: receivedError, mutate: mutateReceived } = useSWR(
-    activeTab === "requests" ? "colocation-requests-received" : null,
+    activeTab === "requests" && isAuthenticated ? "colocation-requests-received" : null,
     () => colocationsService.listingRequests("received"),
   )
-  const { data: roommateRequests, mutate: mutateRoommateRequests } = useSWR(
-    activeTab === "requests" ? "roommate-requests" : null,
+  const { data: roommateRequests, error: roommateRequestsError, mutate: mutateRoommateRequests } = useSWR(
+    activeTab === "requests" && isAuthenticated ? "roommate-requests" : null,
     () => colocationsService.roommateRequests(),
   )
-
-  async function submitListingRequest(listingId: number) {
-    setBusyRequest(`listing-${listingId}`)
-    try {
-      await colocationsService.requestListing(listingId, "Bonjour, votre annonce m'intéresse. Pouvez-vous me donner plus d'informations ?")
-      toast.success("Votre demande a été envoyée.")
-      await mutateSent()
-    } catch (reason) {
-      toast.error(getErrorMessage(reason))
-    } finally {
-      setBusyRequest(null)
-    }
-  }
-
-  async function submitRoommateRequest(user: RoommateProfile) {
-    setBusyRequest(`roommate-${user.userId}`)
-    try {
-      await colocationsService.sendRoommateRequest(user.userId, "Bonjour, je cherche un ou une colocataire dans votre ville. Souhaitez-vous échanger ?")
-      toast.success("Votre demande de contact a été envoyée.")
-      await mutateRoommates()
-      await mutateRoommateRequests()
-    } catch (reason) {
-      toast.error(getErrorMessage(reason))
-    } finally {
-      setBusyRequest(null)
-    }
-  }
 
   async function decide(kind: "listing" | "roommate", id: number, decision: "accept" | "reject" | "withdraw") {
     try {
@@ -218,7 +215,7 @@ export function ColocationExplorer() {
     }
   }
 
-  const hasRequestsError = sentError || receivedError
+  const hasRequestsError = sentError || receivedError || roommateRequestsError
 
   return (
     <div className="min-h-screen bg-background">
@@ -229,24 +226,26 @@ export function ColocationExplorer() {
             <Link href="/" className="inline-flex items-center gap-2 text-sm font-medium text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" /> Retour à l&apos;accueil</Link>
             <div className="mt-10 grid items-end gap-8 md:grid-cols-[1fr_auto]">
               <div><Badge variant="secondary"><Home data-icon="inline-start" /> Colocation en Tunisie</Badge><h1 className="mt-5 max-w-3xl text-balance font-heading text-4xl font-semibold leading-tight tracking-tight md:text-5xl">Trouvez votre place, et les bonnes personnes avec qui la partager.</h1><p className="mt-4 max-w-2xl text-base leading-7 text-muted-foreground">Parcourez les annonces, présentez-vous aux colocataires et gérez vos demandes au même endroit.</p></div>
-              <div className="flex flex-wrap gap-3"><Button variant="outline" onClick={() => setActiveTab("roommates")}><Users data-icon="inline-start" />Trouver un colocataire</Button><Button onClick={() => { setActiveTab("listings"); setListingFormOpen(true) }}><Plus data-icon="inline-start" />Publier une annonce</Button></div>
+              <div className="flex flex-wrap gap-3">{isAuthenticated ? <><Button variant="outline" onClick={() => setActiveTab("roommates")}><Users data-icon="inline-start" />Trouver un colocataire</Button><Button onClick={() => { setActiveTab("my-listings"); setListingFormOpen(true) }}><Plus data-icon="inline-start" />Publier une annonce</Button></> : <Button asChild><Link href="/connexion">Se connecter pour participer</Link></Button>}</div>
             </div>
           </div>
         </section>
         <section className="mx-auto max-w-6xl px-5 py-10 lg:px-8 lg:py-14">
+          {isAuthenticated && profileError && <div className="mb-5"><ErrorNotice error={profileError} /></div>}
           <Tabs value={activeTab} onValueChange={setActiveTab}>
-            <TabsList className="mb-7 w-full justify-start sm:w-auto"><TabsTrigger value="listings"><Home data-icon="inline-start" />Annonces</TabsTrigger><TabsTrigger value="roommates"><Users data-icon="inline-start" />Colocataires</TabsTrigger><TabsTrigger value="requests"><Check data-icon="inline-start" />Mes demandes</TabsTrigger></TabsList>
+            <TabsList className="mb-7 flex w-full flex-wrap justify-start sm:w-auto"><TabsTrigger value="listings"><Home data-icon="inline-start" />Annonces</TabsTrigger><TabsTrigger value="roommates"><Users data-icon="inline-start" />Colocataires</TabsTrigger><TabsTrigger value="requests"><Check data-icon="inline-start" />Mes demandes</TabsTrigger><TabsTrigger value="my-listings"><BedDouble data-icon="inline-start" />Mes logements</TabsTrigger></TabsList>
             <TabsContent value="listings" className="flex flex-col gap-6">
-              <Card><CardContent className="p-4 md:p-5"><form onSubmit={(event) => { event.preventDefault(); setCityFilter(cityDraft.trim()) }} className="grid gap-4 sm:grid-cols-[1fr_200px_auto]"><Field><FieldLabel htmlFor="search-city">Ville</FieldLabel><Input id="search-city" value={cityDraft} onChange={(event) => setCityDraft(event.target.value)} placeholder="Tunis, Sousse, Sfax..." /></Field><Field><FieldLabel htmlFor="max-rent">Budget max (TND / mois)</FieldLabel><Input id="max-rent" type="number" min="0" value={maxRent} onChange={(event) => setMaxRent(event.target.value)} placeholder="600" /></Field><Button type="submit" className="sm:mt-auto"><Search data-icon="inline-start" />Rechercher</Button></form></CardContent></Card>
-              {listingFormOpen && <ListingForm onCreated={() => { setListingFormOpen(false); void mutateListings() }} onCancel={() => setListingFormOpen(false)} />}
-              <div className="flex items-end justify-between gap-4"><div><h2 className="text-2xl font-semibold">Logements disponibles</h2><p className="mt-1 text-sm text-muted-foreground">{listings?.totalCount ?? 0} annonce{listings?.totalCount === 1 ? "" : "s"} publiée{listings?.totalCount === 1 ? "" : "s"}</p></div><Button variant="outline" onClick={() => setListingFormOpen((open) => !open)}><Plus data-icon="inline-start" />Proposer un logement</Button></div>
+              <Card><CardContent className="p-4 md:p-5"><form onSubmit={(event) => { event.preventDefault(); setCityFilter(cityDraft.trim()); setMinRent(minRentDraft); setMaxRent(maxRentDraft); setListingPage(1) }} className="grid gap-4 sm:grid-cols-[1fr_160px_160px_auto]"><Field><FieldLabel htmlFor="search-city">Ville</FieldLabel><Input id="search-city" value={cityDraft} onChange={(event) => setCityDraft(event.target.value)} placeholder="Tunis, Sousse, Sfax..." /></Field><Field><FieldLabel htmlFor="min-rent">Budget min (TND / mois)</FieldLabel><Input id="min-rent" type="number" min="0" value={minRentDraft} onChange={(event) => setMinRentDraft(event.target.value)} placeholder="200" /></Field><Field><FieldLabel htmlFor="max-rent">Budget max (TND / mois)</FieldLabel><Input id="max-rent" type="number" min="0" value={maxRentDraft} onChange={(event) => setMaxRentDraft(event.target.value)} placeholder="600" /></Field><Button type="submit" className="sm:mt-auto"><Search data-icon="inline-start" />Rechercher</Button></form></CardContent></Card>
+              <div className="flex items-end justify-between gap-4"><div><h2 className="text-2xl font-semibold">Logements disponibles</h2><p className="mt-1 text-sm text-muted-foreground">{listings?.totalCount ?? 0} annonce{listings?.totalCount === 1 ? "" : "s"} publiée{listings?.totalCount === 1 ? "" : "s"}</p></div><Button variant="outline" onClick={() => { if (isAuthenticated) { setActiveTab("my-listings"); setListingFormOpen(true) } else { setActiveTab("my-listings") } }}><Plus data-icon="inline-start" />Proposer un logement</Button></div>
               {listingsError && <ErrorNotice error={listingsError} />}
-              {listingsLoading ? <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-72 rounded-xl" />)}</div> : listings?.items.length ? <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{listings.items.map((listing) => <ListingCard key={listing.id} listing={listing} onRequest={() => void submitListingRequest(listing.id)} />)}</div> : <Empty className="min-h-64 border"><EmptyHeader><EmptyMedia variant="icon"><Home /></EmptyMedia><EmptyTitle>Aucune annonce pour le moment</EmptyTitle><EmptyDescription>Essayez une autre ville ou publiez le premier logement.</EmptyDescription></EmptyHeader><Button variant="outline" onClick={() => setListingFormOpen(true)}><Plus data-icon="inline-start" />Publier une annonce</Button></Empty>}
+              {listingsLoading ? <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{[1, 2, 3].map((item) => <Skeleton key={item} className="h-72 rounded-xl" />)}</div> : listings?.items.length ? <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">{listings.items.map((listing) => <ListingCard key={listing.id} listing={listing} isOwner={listing.ownerId === profile?.id} onRequest={() => setSelectedListing(listing)} />)}</div> : <Empty className="min-h-64 border"><EmptyHeader><EmptyMedia variant="icon"><Home /></EmptyMedia><EmptyTitle>Aucune annonce pour le moment</EmptyTitle><EmptyDescription>Essayez une autre ville ou publiez le premier logement.</EmptyDescription></EmptyHeader>{isAuthenticated ? <Button variant="outline" onClick={() => { setActiveTab("my-listings"); setListingFormOpen(true) }}><Plus data-icon="inline-start" />Publier une annonce</Button> : <Button asChild variant="outline"><Link href="/connexion">Connectez-vous pour publier</Link></Button>}</Empty>}
+              {listings && listings.totalPages > 1 && <nav aria-label="Pagination des annonces" className="flex items-center justify-center gap-3"><Button type="button" variant="outline" size="sm" disabled={listingPage <= 1} onClick={() => setListingPage((page) => page - 1)}>Précédent</Button><span className="text-sm text-muted-foreground">Page {listings.page} sur {listings.totalPages}</span><Button type="button" variant="outline" size="sm" disabled={listingPage >= listings.totalPages} onClick={() => setListingPage((page) => page + 1)}>Suivant</Button></nav>}
             </TabsContent>
             <TabsContent value="roommates" className="flex flex-col gap-6">
-              <div className="grid gap-6 lg:grid-cols-[.9fr_1.1fr]">
+              {!isAuthenticated ? <LoginRequired /> : <div className="grid gap-6 lg:grid-cols-[.9fr_1.1fr]">
                 <Card><CardHeader><CardTitle>Votre profil de recherche</CardTitle><CardDescription>Indiquez votre budget et votre ville pour trouver des profils compatibles. Seuls les profils rendus visibles apparaissent.</CardDescription></CardHeader><CardContent>
-                  <form onSubmit={saveRoommateProfile} className="flex flex-col gap-4"><FieldGroup>
+                  {roommateProfileError && <ErrorNotice error={roommateProfileError} />}
+                  <form key={roommateProfile?.userId ?? "new-roommate-profile"} onSubmit={saveRoommateProfile} className="mt-4 flex flex-col gap-4"><FieldGroup>
                     <Field><FieldLabel htmlFor="roommate-city">Ville recherchée</FieldLabel><Input id="roommate-city" name="city" defaultValue={roommateProfile?.city ?? ""} required maxLength={100} placeholder="Tunis" /></Field>
                     <div className="grid grid-cols-2 gap-3"><Field><FieldLabel htmlFor="budget-min">Budget minimum</FieldLabel><Input id="budget-min" name="minMonthlyBudget" type="number" min="0" step="0.01" defaultValue={roommateProfile?.minMonthlyBudget ?? ""} required /></Field><Field><FieldLabel htmlFor="budget-max">Budget maximum</FieldLabel><Input id="budget-max" name="maxMonthlyBudget" type="number" min="0" step="0.01" defaultValue={roommateProfile?.maxMonthlyBudget ?? ""} required /></Field></div>
                     <Field><FieldLabel htmlFor="roommate-date">Date d&apos;emménagement</FieldLabel><Input id="roommate-date" name="moveInDate" type="date" defaultValue={roommateProfile?.moveInDate ?? ""} /></Field>
@@ -256,14 +255,24 @@ export function ColocationExplorer() {
                 </CardContent></Card>
                 <div className="flex flex-col gap-4"><div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between"><div><h2 className="text-2xl font-semibold">Profils compatibles</h2><p className="mt-1 text-sm text-muted-foreground">Les budgets qui se chevauchent sont privilégiés.</p></div><div className="flex gap-2"><Input aria-label="Filtrer les colocataires par ville" value={roommateCity} onChange={(event) => setRoommateCity(event.target.value)} placeholder="Filtrer par ville" /><Button variant="outline" onClick={() => void mutateRoommates()} aria-label="Actualiser les profils"><Search /></Button></div></div>
                   {roommatesError && <ErrorNotice error={roommatesError} />}
-                  {roommatesLoading ? <div className="flex flex-col gap-3"><Skeleton className="h-32" /><Skeleton className="h-32" /></div> : roommates?.items.length ? roommates.items.map((profile) => <Card key={profile.userId}><CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex items-center gap-2"><h3 className="font-semibold">{profile.fullName}</h3><Badge variant="outline">{profile.city}</Badge></div><p className="mt-1 text-sm text-muted-foreground">Budget {profile.minMonthlyBudget}–{profile.maxMonthlyBudget} TND · entrée {formatDate(profile.moveInDate)}</p>{profile.bio && <p className="mt-3 text-sm leading-6">{profile.bio}</p>}</div><Button size="sm" disabled={busyRequest === `roommate-${profile.userId}`} onClick={() => void submitRoommateRequest(profile)}>{busyRequest === `roommate-${profile.userId}` ? <Loader2 data-icon="inline-start" className="animate-spin" /> : <Users data-icon="inline-start" />}Prendre contact</Button></CardContent></Card>) : <Empty className="min-h-48 border"><EmptyHeader><EmptyMedia variant="icon"><Users /></EmptyMedia><EmptyTitle>Aucun profil visible</EmptyTitle><EmptyDescription>Créez votre profil de recherche ou élargissez votre recherche par ville.</EmptyDescription></EmptyHeader></Empty>}
+                  {roommatesLoading ? <div className="flex flex-col gap-3"><Skeleton className="h-32" /><Skeleton className="h-32" /></div> : roommates?.items.length ? roommates.items.map((profile) => <Card key={profile.userId}><CardContent className="flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"><div><div className="flex items-center gap-2"><h3 className="font-semibold">{profile.fullName}</h3><Badge variant="outline">{profile.city}</Badge></div><p className="mt-1 text-sm text-muted-foreground">Budget {profile.minMonthlyBudget}–{profile.maxMonthlyBudget} TND · entrée {formatDate(profile.moveInDate)}</p>{profile.bio && <p className="mt-3 text-sm leading-6">{profile.bio}</p>}</div><Button size="sm" onClick={() => setSelectedRoommate(profile)}><Users data-icon="inline-start" />Prendre contact</Button></CardContent></Card>) : <Empty className="min-h-48 border"><EmptyHeader><EmptyMedia variant="icon"><Users /></EmptyMedia><EmptyTitle>Aucun profil visible</EmptyTitle><EmptyDescription>Créez votre profil de recherche ou élargissez votre recherche par ville.</EmptyDescription></EmptyHeader></Empty>}
                 </div>
-              </div>
+              </div>}
             </TabsContent>
             <TabsContent value="requests" className="flex flex-col gap-5">
-              {hasRequestsError ? <ErrorNotice error={hasRequestsError} /> : <RequestsPanel sentListings={sentListingRequests ?? []} receivedListings={receivedListingRequests ?? []} roommateRequests={roommateRequests ?? []} onDecision={(kind, id, decision) => void decide(kind, id, decision)} />}
+              {!isAuthenticated ? <LoginRequired /> : hasRequestsError ? <ErrorNotice error={hasRequestsError} /> : <RequestsPanel sentListings={sentListingRequests ?? []} receivedListings={receivedListingRequests ?? []} roommateRequests={roommateRequests ?? []} onDecision={(kind, id, decision) => void decide(kind, id, decision)} />}
+            </TabsContent>
+            <TabsContent value="my-listings" className="flex flex-col gap-5">
+              {!isAuthenticated ? <LoginRequired /> : <>
+                <div className="flex justify-end"><Button onClick={() => setListingFormOpen((open) => !open)}><Plus data-icon="inline-start" />Nouvelle annonce</Button></div>
+                {listingFormOpen && <ListingForm onCreated={() => { setListingFormOpen(false); void Promise.all([mutateMyListings(), mutateListings()]) }} onCancel={() => setListingFormOpen(false)} />}
+                <MyListingsPanel listings={myListings?.items ?? []} error={myListingsError} isLoading={myListingsLoading} onRefresh={() => { void Promise.all([mutateMyListings(), mutateListings()]) }} />
+              </>}
             </TabsContent>
           </Tabs>
+          <ListingRequestDialog key={selectedListing?.id ?? "listing-request-closed"} listing={selectedListing} isAuthenticated={isAuthenticated} onClose={() => setSelectedListing(null)} onSubmitted={() => { void Promise.all([mutateSent(), mutateReceived()]) }} />
+          <RoommateRequestDialog key={selectedRoommate?.userId ?? "roommate-request-closed"} profile={selectedRoommate} isAuthenticated={isAuthenticated} onClose={() => setSelectedRoommate(null)} onSubmitted={() => { void mutateRoommateRequests() }} />
+
         </section>
       </main>
     </div>

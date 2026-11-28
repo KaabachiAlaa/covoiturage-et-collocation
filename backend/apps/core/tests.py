@@ -114,8 +114,11 @@ class CarpoolApiTests(TestCase):
         }, format="json")
         self.assertEqual(created.status_code, 201)
         self.assertEqual(len(created.data["data"]["rooms"]), 1)
+        owned = self.client.get("/api/colocations/listings?Mine=true&Page=1&PageSize=20")
+        self.assertEqual(owned.status_code, 200)
+        self.assertEqual(owned.data["data"]["totalCount"], 1)
         self.client.credentials()
-        found = self.client.get("/api/colocations/listings?city=Tunis")
+        found = self.client.get("/api/colocations/listings?City=Tunis&MinRent=400&MaxRent=600&Page=1&PageSize=20")
         self.assertEqual(found.status_code, 200)
         self.assertEqual(found.data["data"]["totalCount"], 1)
 
@@ -185,7 +188,7 @@ class CarpoolApiTests(TestCase):
             "city": "Tunis", "minMonthlyBudget": "300", "maxMonthlyBudget": "500", "bio": "Student",
         }, format="json")
         self.assertEqual(target_profile.status_code, 200)
-        matches = self.client.get("/api/colocations/roommates?city=Tunis")
+        matches = self.client.get("/api/colocations/roommates?City=Tunis&Page=1&PageSize=20")
         self.assertEqual(matches.status_code, 200)
         self.assertEqual(matches.data["data"]["totalCount"], 1)
         sent = self.client.post("/api/colocations/roommate-requests", {"recipientId": str(target.pk), "message": "Want to connect?"}, format="json")
@@ -194,6 +197,8 @@ class CarpoolApiTests(TestCase):
         accepted = target_client.post(f"/api/colocations/roommate-requests/{request_id}/accept")
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.data["data"]["status"], "accepted")
+        incoming = target_client.get("/api/colocations/roommate-requests")
+        self.assertEqual(incoming.data["data"][0]["direction"], "received")
 
     def test_report_submission_and_moderator_resolution(self):
         reporter = self.create_user("+21620000014")

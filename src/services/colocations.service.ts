@@ -5,8 +5,23 @@ import { apiRequest } from "./api-client"
 const BASE = "/api/colocations"
 
 export const colocationsService = {
-  listings: (query: { city?: string; maxRent?: number; page?: number; pageSize?: number } = {}) =>
+  listings: (query: { city?: string; minRent?: number; maxRent?: number; mine?: boolean; page?: number; pageSize?: number } = {}) =>
     apiRequest<Paginated<ColocationListing>>(`${BASE}/listings`, { query }),
+
+  updateListing: (listingId: number, payload: {
+    title?: string
+    description?: string
+    city?: string
+    neighborhood?: string
+    monthlyRent?: number
+    availableRooms?: number
+    moveInDate?: string | null
+    status?: ColocationListing["status"]
+  }) =>
+    apiRequest<ColocationListing>(`${BASE}/listings/${listingId}`, { method: "PATCH", body: payload }),
+
+  closeListing: (listingId: number) =>
+    apiRequest<{ id: number; status: string }>(`${BASE}/listings/${listingId}`, { method: "DELETE" }),
 
   createListing: (payload: {
     title: string
