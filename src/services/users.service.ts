@@ -1,9 +1,13 @@
+import type { Paginated } from "@/types/api"
 import type {
   CarForm,
   CarProfile,
   CreateReviewRequest,
   DriverProfile,
+  DriverStatus,
   DriverProfileForm,
+  DriverReviewDetails,
+  PendingDriverRequest,
   PublicDriverProfile,
   Review,
   UserProfile,
@@ -20,15 +24,30 @@ function toFormData(values: Record<string, string | number | File | undefined>) 
   return form
 }
 
+function normalizeDriverStatus(status: string | number): DriverStatus {
+  const value = String(status).toLowerCase()
+  if (["0", "1", "2", "pendingimageupload", "imageuploadfailed", "pending"].includes(value)) return "pending"
+  if (["3", "active", "approved"].includes(value)) return "approved"
+  if (["4", "rejected"].includes(value)) return "rejected"
+  return "suspended"
+}
+
 export const usersService = {
   getProfile: () => apiRequest<UserProfile>("/api/Profile"),
 
-  getDriverProfile: () => apiRequest<DriverProfile | null>("/api/Profile/driver"),
+  async getDriverProfile() {
+    const profile = await apiRequest<(Omit<DriverProfile, "status"> & { status: string | number }) | null>("/api/Profile/driver")
+    return profile ? { ...profile, status: normalizeDriverStatus(profile.status) } : null
+  },
 
   getCarProfile: () => apiRequest<CarProfile | null>("/api/Profile/driver/car"),
 
-  getPublicDriverProfile: (userId: string) =>
-    apiRequest<PublicDriverProfile>(`/api/Profile/driver/${encodeURIComponent(userId)}`),
+  async getPublicDriverProfile(userId: string) {
+    const profile = await apiRequest<Omit<PublicDriverProfile, "status"> & { status: string | number }>(
+      `/api/Profile/driver/${encodeURIComponent(userId)}`,
+    )
+    return { ...profile, status: normalizeDriverStatus(profile.status) }
+  },
 
   /** POST when the user has no photo yet, PUT to replace it. */
   uploadProfileImage: (image: File, replace: boolean) =>
@@ -47,6 +66,22 @@ export const usersService = {
     }),
 
   getWallet: () => apiRequest<Wallet>("/api/Wallet"),
+}
+
+export const driverModerationService = {
+  getPending: (page = 1, pageSize = 10) =>
+    apiRequest<Paginated<PendingDriverRequest>>("/api/moderator/driver-requests/pending", {
+      query: { page, pageSize },
+    }),
+
+  getDetails: (driverId: number) =>
+    apiRequest<DriverReviewDetails>(`/api/moderator/driver-requests/${driverId}`),
+
+  approve: (driverId: number) =>
+    apiRequest(`/api/moderator/driver-requests/${driverId}/approve`, { method: "POST" }),
+
+  reject: (driverId: number) =>
+    apiRequest(`/api/moderator/driver-requests/${driverId}/reject`, { method: "POST" }),
 }
 
 export const reviewsService = {

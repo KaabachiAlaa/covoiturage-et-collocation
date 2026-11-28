@@ -41,6 +41,34 @@ export interface PublicDriverProfile {
   status: DriverStatus
 }
 
+export interface PendingDriverRequest {
+  driverProfileId: number
+  fullName?: string | null
+  phoneNumber?: string | null
+  createdAt?: string | null
+  driverPhoto?: string | null
+}
+
+export interface DriverReviewDetails {
+  profileId: number
+  fullName?: string | null
+  phoneNumber?: string | null
+  driverStatus: string | number
+  driverLicenseExpiryDate?: string | null
+  profileCreationDate?: string | null
+  driverPhoto?: string | null
+  driverLicenseFront?: string | null
+  driverLicenseBack?: string | null
+  model?: string | null
+  color?: string | null
+  plate?: string | null
+  numOfSeats?: number
+  carPhoto?: string | null
+  carLicenseFront?: string | null
+  carLicenseBack?: string | null
+  carLicenseExpiryDate?: string | null
+}
+
 export interface Review {
   id: number
   textReview?: string | null
