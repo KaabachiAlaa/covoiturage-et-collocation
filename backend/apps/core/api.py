@@ -21,6 +21,8 @@ def serialize_user(user):
         "phoneNumber": user.phone,
         "gender": user.gender,
         "dateOfBirth": user.date_of_birth.isoformat() if user.date_of_birth else None,
+        "isAdmin": user.is_superuser or user.groups.filter(name="Admin").exists(),
+        "canModerate": user.is_staff or user.is_superuser,
     }
 
 

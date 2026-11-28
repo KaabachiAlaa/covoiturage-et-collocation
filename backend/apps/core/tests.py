@@ -162,6 +162,34 @@ class CarpoolApiTests(TestCase):
         ride = Ride.objects.get(pk=ride_id)
         self.assertEqual(ride.status, Ride.Status.COMPLETED)
 
+    def test_admin_driver_profile_is_approved_on_submission(self):
+        admin = self.create_user("+21620000021")
+        admin_group, _ = Group.objects.get_or_create(name="Admin")
+        admin.groups.add(admin_group)
+        admin.is_staff = True
+        admin.save(update_fields=["is_staff"])
+        self.authenticate(admin)
+
+        response = self.client.post(
+            f"/api/users/{admin.pk}/driver-profile",
+            {"LicenseExpiryDate": "2030-01-01"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data["data"]["status"], DriverProfile.Status.APPROVED)
+        self.assertTrue(response.data["data"]["id"])
+        current_profile = self.client.get("/api/Profile").data["data"]
+        self.assertTrue(current_profile["isAdmin"])
+        self.assertTrue(current_profile["canModerate"])
+
+        existing_admin = self.create_user("+21620000022")
+        existing_admin.groups.add(admin_group)
+        DriverProfile.objects.create(user=existing_admin, status=DriverProfile.Status.PENDING)
+        self.authenticate(existing_admin)
+        existing_profile = self.client.get("/api/Profile/driver")
+        self.assertEqual(existing_profile.data["data"]["status"], DriverProfile.Status.APPROVED)
+
     def test_driver_onboarding_and_admin_approval(self):
         driver = self.create_user("+21620000012")
         self.authenticate(driver)

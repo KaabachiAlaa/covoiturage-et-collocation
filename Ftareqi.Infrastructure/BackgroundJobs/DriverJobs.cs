@@ -104,6 +104,7 @@ namespace Ftareqi.Infrastructure.BackgroundJobs
 					"Successfully uploaded {count} images for driver profile {profileId}",
 					imageEntities.Count,
 					driverProfileId);
+
 			}
 			catch (Exception ex)
 			{

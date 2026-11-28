@@ -6,7 +6,17 @@ from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
 from .api import ApiView, ok, token_payload, serialize_user
-from .models import User
+from .models import DriverProfile, User
+
+
+def is_admin_account(user):
+    return user.is_superuser or user.groups.filter(name="Admin").exists()
+
+
+def approve_pending_admin_profile(user, profile):
+    if is_admin_account(user) and profile.status == DriverProfile.Status.PENDING:
+        profile.status = DriverProfile.Status.APPROVED
+        profile.save(update_fields=["status", "updated_at"])
 
 
 class RegisterSerializer(serializers.Serializer):
@@ -116,11 +126,12 @@ class DriverProfileView(ApiView):
         profile = getattr(request.user, "driver_profile", None)
         if profile is None:
             return ok(None)
+        approve_pending_admin_profile(request.user, profile)
         return ok({"id": profile.id, "status": profile.status, "licenseExpiryDate": profile.license_expiry_date})
 
     def post(self, request, user_id=None):
-        from .models import DriverProfile
         profile, created = DriverProfile.objects.get_or_create(user=request.user)
+        approve_pending_admin_profile(request.user, profile)
         expiry = next((value for key, value in request.data.items() if key.lower() == "licenseexpirydate"), None)
         if expiry:
             profile.license_expiry_date = expiry
