@@ -25,7 +25,7 @@ urlpatterns = [
     path("Profile", ProfileView.as_view()),
     path("Profile/driver", DriverProfileView.as_view()),
     path("Profile/driver/car", CarProfileView.as_view()),
-    path("Profile/driver/<str:user_id>", PublicDriverProfileView.as_view()),
+    path("Profile/driver/<uuid:user_id>", PublicDriverProfileView.as_view()),
     path("Profile/image", ProfileImageView.as_view()),
     path("Wallet", WalletView.as_view()),
     path("Notification", NotificationCollectionView.as_view()),

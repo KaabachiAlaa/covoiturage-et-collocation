@@ -50,6 +50,10 @@ class CarpoolApiTests(TestCase):
         response = self.client.get("/api/Profile/driver/car")
         self.assertEqual(response.status_code, 401)
 
+    def test_public_driver_profile_route_rejects_non_uuid_ids(self):
+        response = self.client.get("/api/Profile/driver/not-a-uuid")
+        self.assertEqual(response.status_code, 404)
+
     def test_ride_search_is_public_and_returns_pagination(self):
         response = self.client.get("/api/rides/search?page=1&pageSize=20")
         self.assertEqual(response.status_code, 200)
