@@ -267,3 +267,47 @@ class WalletTransaction(models.Model):
     status = models.CharField(max_length=24, default="completed")
     metadata = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(default=timezone.now)
+
+
+class Report(models.Model):
+    class Reason(models.TextChoices):
+        SPAM = "spam", "Spam"
+        HARASSMENT = "harassment", "Harassment"
+        FRAUD = "fraud", "Fraud"
+        OTHER = "other", "Other"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        RESOLVED = "resolved", "Resolved"
+        REJECTED = "rejected", "Rejected"
+
+    reporter = models.ForeignKey(User, on_delete=models.PROTECT, related_name="reports_made")
+    reported_user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="reports_received")
+    reason = models.CharField(max_length=24, choices=Reason.choices)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.PENDING, db_index=True)
+    description = models.CharField(max_length=1000, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["reported_user", "status", "created_at"])]
+
+
+class Ban(models.Model):
+    driver_profile = models.ForeignKey(DriverProfile, on_delete=models.PROTECT, related_name="bans")
+    banned_by = models.ForeignKey(User, on_delete=models.PROTECT, related_name="bans_issued")
+    reason = models.CharField(max_length=24, choices=Report.Reason.choices)
+    banned_from = models.DateTimeField(default=timezone.now)
+    banned_until = models.DateTimeField(null=True, blank=True)
+    previous_driver_status = models.CharField(max_length=16, blank=True)
+    description = models.CharField(max_length=1000, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_index=True)
+    updated_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["driver_profile", "banned_until"])]
+
+    @property
+    def is_active(self):
+        now = timezone.now()
+        return self.banned_from <= now and (self.banned_until is None or self.banned_until > now)

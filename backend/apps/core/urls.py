@@ -4,6 +4,11 @@ from .auth_views import (
     LogoutView, ProfileView, PublicDriverProfileView, RefreshView, RegisterView,
 )
 from .media_views import ProfileImageView
+from .moderation_views import (
+    AdminRoleView, AdminUsersView, BanCollectionView, BanCreateView, BanHistoryView,
+    BanSummaryView, BanUnbanView, ModerationReportsView, ModerationSummaryView,
+    ReportDetailView, ReportedUserReportsView, ReportsCollectionView, ReportStatusView,
+)
 from .support_views import NotificationActionView, NotificationCollectionView, NotificationCountView, ReviewsView, WalletView
 from .booking_views import BookingActionView, BookingCollectionView, BookingDetailView, DriverBookingRequestsView, UserBookingsView
 from .colocation_views import ColocationRequestDecisionView, ColocationRequestsView, ListingView, RoomView
@@ -28,6 +33,21 @@ urlpatterns = [
     path("Notification/mark-all-as-read", NotificationActionView.as_view(), {"action": "mark-all-as-read"}),
     path("Notification/<int:notification_id>", NotificationActionView.as_view()),
     path("Notification/<int:notification_id>/mark-as-read", NotificationActionView.as_view(), {"action": "mark-as-read"}),
+    path("admin/users", AdminUsersView.as_view()),
+    path("admin/users/<str:user_id>", AdminUsersView.as_view()),
+    path("admin/users/<str:user_id>/add-role/<str:role>", AdminRoleView.as_view()),
+    path("admin/users/<str:user_id>/remove-role/<str:role>", AdminRoleView.as_view()),
+    path("reports", ReportsCollectionView.as_view()),
+    path("reports/moderation/reports", ModerationReportsView.as_view()),
+    path("reports/moderation/reports/summary", ModerationSummaryView.as_view()),
+    path("reports/moderation/reported-user/<str:reported_user_id>", ReportedUserReportsView.as_view()),
+    path("reports/<int:report_id>", ReportDetailView.as_view()),
+    path("reports/<int:report_id>/status", ReportStatusView.as_view()),
+    path("bans", BanCollectionView.as_view()),
+    path("bans/summary", BanSummaryView.as_view()),
+    path("bans/history", BanHistoryView.as_view()),
+    path("bans/<str:driver_user_id>", BanCreateView.as_view()),
+    path("bans/<int:ban_id>/unban", BanUnbanView.as_view()),
     path("reviews", ReviewsView.as_view()),
     path("reviews/driver/<int:identifier>", ReviewsView.as_view(), {"target": "driver"}),
     path("reviews/ride/<int:identifier>/all", ReviewsView.as_view(), {"target": "ride"}),

@@ -1,7 +1,7 @@
 from django.contrib import admin
 from django import forms
 from django.contrib.auth.admin import UserAdmin as BaseUserAdmin
-from .models import Booking, Car, ColocationListing, ColocationRequest, ColocationRoom, DriverProfile, Notification, Review, Ride, RidePreferences, RoommateProfile, RoommateRequest, User, UserWallet, WalletTransaction
+from .models import Ban, Booking, Car, ColocationListing, ColocationRequest, ColocationRoom, DriverProfile, Notification, Report, Review, Ride, RidePreferences, RoommateProfile, RoommateRequest, User, UserWallet, WalletTransaction
 
 
 class AdminUserCreationForm(forms.ModelForm):
@@ -43,5 +43,5 @@ class RideAdmin(admin.ModelAdmin):
     list_display = ("id", "driver", "departure_time", "status", "available_seats")
     list_filter = ("status",)
 
-for model in (DriverProfile, Car, RidePreferences, Booking, Notification, Review, ColocationListing, ColocationRoom, ColocationRequest, RoommateProfile, RoommateRequest, UserWallet, WalletTransaction):
+for model in (DriverProfile, Car, RidePreferences, Booking, Notification, Review, Report, Ban, ColocationListing, ColocationRoom, ColocationRequest, RoommateProfile, RoommateRequest, UserWallet, WalletTransaction):
     admin.site.register(model)

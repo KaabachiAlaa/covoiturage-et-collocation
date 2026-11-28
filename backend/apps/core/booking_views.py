@@ -5,7 +5,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
 from .api import ApiView, ok
-from .models import Booking, Notification, Ride
+from .models import Booking, DriverProfile, Notification, Ride
 from .ride_views import ride_json
 
 BOOKING_STATUS_VALUES = {
@@ -72,6 +72,8 @@ class BookingCollectionView(ApiView):
                 ride = Ride.objects.select_for_update().select_related("driver__user").get(pk=ride_id)
             except (Ride.DoesNotExist, TypeError, ValueError):
                 return ok({"message": "Ride not found."}, status=status.HTTP_404_NOT_FOUND)
+            if ride.driver.status != DriverProfile.Status.APPROVED:
+                return ok({"message": "This driver's profile is not active for bookings."}, status=status.HTTP_409_CONFLICT)
             if ride.driver.user_id == request.user.id:
                 return ok({"message": "Drivers cannot book their own ride."}, status=status.HTTP_400_BAD_REQUEST)
             expire_pending_bookings(ride_id=ride.pk)
@@ -156,6 +158,8 @@ class BookingActionView(ApiView):
                     booking.save(update_fields=["status", "cancelled_at", "updated_at"])
                     return ok({"message": "This booking request has expired."}, status=status.HTTP_409_CONFLICT)
                 if action == "accept":
+                    if ride.driver.status != DriverProfile.Status.APPROVED:
+                        return ok({"message": "This driver's profile is not active for bookings."}, status=status.HTTP_409_CONFLICT)
                     if ride.status != Ride.Status.SCHEDULED or ride.departure_time <= now:
                         return ok({"message": "This ride is no longer accepting bookings."}, status=status.HTTP_409_CONFLICT)
                     if booking.num_of_seats > ride.available_seats:

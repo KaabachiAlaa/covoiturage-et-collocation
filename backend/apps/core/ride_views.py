@@ -71,7 +71,7 @@ class RideSearchView(ApiView):
     def get(self, request):
         now = timezone.now()
         request_time = now
-        qs = Ride.objects.select_related("driver__user", "preferences").annotate(driver_rate=Avg("driver__reviews__stars")).filter(status=Ride.Status.SCHEDULED, available_seats__gt=0, departure_time__gte=now)
+        qs = Ride.objects.select_related("driver__user", "preferences").annotate(driver_rate=Avg("driver__reviews__stars")).filter(status=Ride.Status.SCHEDULED, driver__status=DriverProfile.Status.APPROVED, available_seats__gt=0, departure_time__gte=now)
         if getattr(request.user, "is_authenticated", False):
             qs = qs.exclude(driver__user=request.user)
         start_lat = as_float(request, "Criteria.StartLatitude", "startLatitude")
@@ -210,7 +210,7 @@ class RideDetailView(ApiView):
 
     def get(self, request, ride_id):
         try:
-            ride = Ride.objects.select_related("driver__user", "preferences").get(pk=ride_id)
+            ride = Ride.objects.select_related("driver__user", "preferences").get(pk=ride_id, driver__status=DriverProfile.Status.APPROVED)
         except Ride.DoesNotExist:
             return ok({"message": "Ride not found."}, status=status.HTTP_404_NOT_FOUND)
         return ok(ride_json(ride))

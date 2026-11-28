@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+from django.contrib.auth.models import Group
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -193,3 +194,55 @@ class CarpoolApiTests(TestCase):
         accepted = target_client.post(f"/api/colocations/roommate-requests/{request_id}/accept")
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.data["data"]["status"], "accepted")
+
+    def test_report_submission_and_moderator_resolution(self):
+        reporter = self.create_user("+21620000014")
+        reported = self.create_user("+21620000015")
+        moderator = self.create_user("+21620000016")
+        moderator.groups.add(Group.objects.create(name="Moderator"))
+        self.authenticate(reporter)
+        created = self.client.post("/api/reports", {
+            "reportedUserId": str(reported.pk), "type": "harassment", "description": "Test report",
+        }, format="json")
+        self.assertEqual(created.status_code, 201)
+        report_id = created.data["data"]["id"]
+        self.authenticate(moderator)
+        queue = self.client.get("/api/reports/moderation/reports")
+        self.assertEqual(queue.status_code, 200)
+        self.assertEqual(queue.data["data"]["totalCount"], 1)
+        summary = self.client.get("/api/reports/moderation/reports/summary")
+        self.assertEqual(summary.data["data"]["pendingReportsCount"], 1)
+        resolved = self.client.put(f"/api/reports/{report_id}/status", {"status": "resolved"}, format="json")
+        self.assertEqual(resolved.status_code, 200)
+        self.assertEqual(resolved.data["data"]["status"], "resolved")
+
+    def test_moderator_ban_and_unban_restores_driver(self):
+        driver = self.create_user("+21620000017")
+        moderator = self.create_user("+21620000018")
+        moderator.groups.add(Group.objects.create(name="Moderator"))
+        profile = DriverProfile.objects.create(user=driver, status=DriverProfile.Status.APPROVED)
+        self.authenticate(moderator)
+        banned = self.client.post(f"/api/bans/{driver.pk}", {"type": "spam", "days": 3, "description": "Repeated abuse"}, format="json")
+        self.assertEqual(banned.status_code, 201)
+        profile.refresh_from_db()
+        self.assertEqual(profile.status, DriverProfile.Status.SUSPENDED)
+        ban_id = banned.data["data"]["banId"]
+        current = self.client.get("/api/bans")
+        self.assertEqual(current.data["data"]["totalCount"], 1)
+        unbanned = self.client.patch(f"/api/bans/{ban_id}/unban")
+        self.assertEqual(unbanned.status_code, 200)
+        profile.refresh_from_db()
+        self.assertEqual(profile.status, DriverProfile.Status.APPROVED)
+
+    def test_admin_can_manage_roles_but_moderator_cannot(self):
+        admin = self.create_user("+21620000019")
+        admin.is_superuser = True
+        admin.is_staff = True
+        admin.save(update_fields=["is_superuser", "is_staff"])
+        target = self.create_user("+21620000020")
+        self.authenticate(admin)
+        granted = self.client.post(f"/api/admin/users/{target.pk}/add-role/Moderator")
+        self.assertEqual(granted.status_code, 200)
+        self.assertTrue(target.groups.filter(name="Moderator").exists())
+        users = self.client.get("/api/admin/users")
+        self.assertEqual(users.status_code, 200)
