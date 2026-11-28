@@ -1,12 +1,18 @@
 "use client"
 
 import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { usePathname, useRouter } from "next/navigation"
 import { Menu, Route, X } from "lucide-react"
-import { useState } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet"
 import { APP_NAME } from "@/lib/config"
+import { authService } from "@/services/auth.service"
+import { tokenStore } from "@/services/token-store"
+
+function hasSession() {
+  return Boolean(tokenStore.getAccessToken() || tokenStore.getRefreshToken())
+}
 
 const links = [
   { href: "/", label: "Accueil" },
@@ -17,7 +23,15 @@ const links = [
 
 export function SiteHeader() {
   const pathname = usePathname()
+  const router = useRouter()
   const [open, setOpen] = useState(false)
+  const isAuthenticated = useSyncExternalStore(tokenStore.subscribe, hasSession, () => false)
+
+  async function handleLogout() {
+    await authService.logout().catch(() => undefined)
+    setOpen(false)
+    router.push("/")
+  }
 
   return (
     <header className="border-b border-border/70 bg-background/90 backdrop-blur-md">
@@ -46,8 +60,14 @@ export function SiteHeader() {
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Link href="/connexion" className="px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground">Connexion</Link>
-          <Link href="/inscription" className="rounded-full border border-border px-4 py-2 text-sm font-semibold hover:bg-muted">Inscription</Link>
+          {isAuthenticated ? (
+            <Button variant="ghost" onClick={() => void handleLogout()}>Déconnexion</Button>
+          ) : (
+            <>
+              <Link href="/connexion" className="px-3 py-2 text-sm font-medium text-muted-foreground hover:text-foreground">Connexion</Link>
+              <Link href="/inscription" className="rounded-full border border-border px-4 py-2 text-sm font-semibold hover:bg-muted">Inscription</Link>
+            </>
+          )}
         </div>
 
         <Sheet open={open} onOpenChange={setOpen}>
@@ -62,7 +82,15 @@ export function SiteHeader() {
             <nav className="flex flex-col gap-2" aria-label="Navigation mobile">
               {links.map((link) => <Link onClick={() => setOpen(false)} key={link.href} href={link.href} className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">{link.label}</Link>)}
               <Link onClick={() => setOpen(false)} href="/covoiturage/publier" className="mt-2 rounded-lg bg-primary px-3 py-3 text-center text-sm font-semibold text-primary-foreground">Publier un trajet</Link>
-              <Link onClick={() => setOpen(false)} href="/mes-reservations" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Mes réservations</Link><Link onClick={() => setOpen(false)} href="/connexion" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Connexion</Link>
+              <Link onClick={() => setOpen(false)} href="/mes-reservations" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Mes réservations</Link>
+              {isAuthenticated ? (
+                <Button variant="ghost" className="justify-start rounded-lg px-3 py-3 text-sm font-medium" onClick={() => void handleLogout()}>Déconnexion</Button>
+              ) : (
+                <>
+                  <Link onClick={() => setOpen(false)} href="/connexion" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Connexion</Link>
+                  <Link onClick={() => setOpen(false)} href="/inscription" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Inscription</Link>
+                </>
+              )}
             </nav>
           </SheetContent>
         </Sheet>
