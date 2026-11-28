@@ -1,10 +1,26 @@
 from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth.models import Group
-from django.test import TestCase
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+from io import StringIO
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Booking, Car, DriverProfile, Ride, RidePreferences, User
+from .models import (
+    Booking,
+    Car,
+    ColocationListing,
+    ColocationRoom,
+    ColocationRequest,
+    DriverProfile,
+    Ride,
+    RidePreferences,
+    RoommateProfile,
+    RoommateRequest,
+    User,
+    UserWallet,
+)
 
 
 class CarpoolApiTests(TestCase):
@@ -166,8 +182,6 @@ class CarpoolApiTests(TestCase):
         admin = self.create_user("+21620000021")
         admin_group, _ = Group.objects.get_or_create(name="Admin")
         admin.groups.add(admin_group)
-        admin.is_staff = True
-        admin.save(update_fields=["is_staff"])
         self.authenticate(admin)
 
         response = self.client.post(
@@ -182,6 +196,8 @@ class CarpoolApiTests(TestCase):
         current_profile = self.client.get("/api/Profile").data["data"]
         self.assertTrue(current_profile["isAdmin"])
         self.assertTrue(current_profile["canModerate"])
+        pending = self.client.get("/api/moderator/driver-requests/pending")
+        self.assertEqual(pending.status_code, 200)
 
         existing_admin = self.create_user("+21620000022")
         existing_admin.groups.add(admin_group)
@@ -189,6 +205,29 @@ class CarpoolApiTests(TestCase):
         self.authenticate(existing_admin)
         existing_profile = self.client.get("/api/Profile/driver")
         self.assertEqual(existing_profile.data["data"]["status"], DriverProfile.Status.APPROVED)
+
+    def test_driver_moderation_dashboard_returns_paged_details_and_uses_profile_id(self):
+        admin = self.create_user("+21620000023")
+        admin.is_staff = True
+        admin.save(update_fields=["is_staff"])
+        driver = self.create_user("+21620000024")
+        profile = DriverProfile.objects.create(user=driver)
+        self.authenticate(admin)
+
+        queue = self.client.get("/api/moderator/driver-requests/pending?page=1&pageSize=10")
+        self.assertEqual(queue.status_code, 200)
+        self.assertEqual(queue.data["data"]["totalCount"], 1)
+        self.assertEqual(queue.data["data"]["items"][0]["driverProfileId"], profile.pk)
+
+        details = self.client.get(f"/api/moderator/driver-requests/{profile.pk}")
+        self.assertEqual(details.status_code, 200)
+        self.assertEqual(details.data["data"]["profileId"], profile.pk)
+        self.assertEqual(details.data["data"]["fullName"], driver.full_name)
+
+        approved = self.client.post(f"/api/moderator/driver-requests/{profile.pk}/approve")
+        self.assertEqual(approved.status_code, 200)
+        profile.refresh_from_db()
+        self.assertEqual(profile.status, DriverProfile.Status.APPROVED)
 
     def test_driver_onboarding_and_admin_approval(self):
         driver = self.create_user("+21620000012")
@@ -287,3 +326,48 @@ class CarpoolApiTests(TestCase):
         self.assertTrue(target.groups.filter(name="Moderator").exists())
         users = self.client.get("/api/admin/users")
         self.assertEqual(users.status_code, 200)
+
+
+class DemoSeedCommandTests(TestCase):
+    @override_settings(DEBUG=True)
+    def test_seed_creates_demo_marketplace_and_is_idempotent(self):
+        call_command("seed_demo", stdout=StringIO())
+        first_counts = (
+            User.objects.filter(phone__startswith="+21699999").count(),
+            DriverProfile.objects.count(),
+            Car.objects.count(),
+            Ride.objects.count(),
+            Booking.objects.count(),
+            ColocationListing.objects.count(),
+            ColocationRoom.objects.count(),
+            ColocationRequest.objects.count(),
+            RoommateProfile.objects.count(),
+            RoommateRequest.objects.count(),
+            UserWallet.objects.count(),
+        )
+
+        call_command("seed_demo", stdout=StringIO())
+        second_counts = (
+            User.objects.filter(phone__startswith="+21699999").count(),
+            DriverProfile.objects.count(),
+            Car.objects.count(),
+            Ride.objects.count(),
+            Booking.objects.count(),
+            ColocationListing.objects.count(),
+            ColocationRoom.objects.count(),
+            ColocationRequest.objects.count(),
+            RoommateProfile.objects.count(),
+            RoommateRequest.objects.count(),
+            UserWallet.objects.count(),
+        )
+
+        self.assertEqual(first_counts, (8, 3, 3, 6, 4, 4, 4, 1, 4, 1, 4))
+        self.assertEqual(second_counts, first_counts)
+        demo_admin = User.objects.get(phone="+21699999001")
+        self.assertTrue(demo_admin.is_superuser)
+        self.assertTrue(demo_admin.check_password("DemoOnly!2026"))
+
+    @override_settings(DEBUG=False)
+    def test_seed_refuses_to_run_outside_debug_mode(self):
+        with self.assertRaises(CommandError):
+            call_command("seed_demo", stdout=StringIO())
