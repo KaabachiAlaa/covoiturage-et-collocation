@@ -4,18 +4,16 @@ import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { Menu, Route, X } from "lucide-react"
 import { useState, useSyncExternalStore } from "react"
+import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet"
 import { APP_NAME } from "@/lib/config"
 import { authService } from "@/services/auth.service"
-import { decodeClaims, tokenStore } from "@/services/token-store"
+import { usersService } from "@/services/users.service"
+import { tokenStore } from "@/services/token-store"
 
 function hasSession() {
   return Boolean(tokenStore.getAccessToken() || tokenStore.getRefreshToken())
-}
-
-function hasModerationRole() {
-  return decodeClaims(tokenStore.getAccessToken())?.roles.some((role) => role === "Admin" || role === "Moderator") ?? false
 }
 
 const links = [
@@ -30,7 +28,8 @@ export function SiteHeader() {
   const router = useRouter()
   const [open, setOpen] = useState(false)
   const isAuthenticated = useSyncExternalStore(tokenStore.subscribe, hasSession, () => false)
-  const canModerate = useSyncExternalStore(tokenStore.subscribe, hasModerationRole, () => false)
+  const { data: profile } = useSWR(isAuthenticated ? "current-profile" : null, usersService.getProfile)
+  const canModerate = profile?.canModerate ?? false
 
   async function handleLogout() {
     await authService.logout().catch(() => undefined)
@@ -59,7 +58,7 @@ export function SiteHeader() {
               </Link>
             )
           })}
-          {canModerate && <Link href="/admin/conducteurs" className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${pathname.startsWith("/admin") ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Modération</Link>}
+          {canModerate && <Link href="/admin/conducteurs" className={`rounded-full px-4 py-2 text-sm font-medium transition-colors ${pathname.startsWith("/admin") ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"}`}>Administration</Link>}
           <Link href="/covoiturage/publier" className="ml-3 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-sm transition hover:bg-primary/90">
             Publier un trajet
           </Link>
@@ -87,7 +86,7 @@ export function SiteHeader() {
             </div>
             <nav className="flex flex-col gap-2" aria-label="Navigation mobile">
               {links.map((link) => <Link onClick={() => setOpen(false)} key={link.href} href={link.href} className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">{link.label}</Link>)}
-              {canModerate && <Link onClick={() => setOpen(false)} href="/admin/conducteurs" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Modération</Link>}
+              {canModerate && <Link onClick={() => setOpen(false)} href="/admin/conducteurs" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Administration</Link>}
               <Link onClick={() => setOpen(false)} href="/covoiturage/publier" className="mt-2 rounded-lg bg-primary px-3 py-3 text-center text-sm font-semibold text-primary-foreground">Publier un trajet</Link>
               <Link onClick={() => setOpen(false)} href="/mes-reservations" className="rounded-lg px-3 py-3 text-sm font-medium hover:bg-muted">Mes réservations</Link>
               {isAuthenticated ? (

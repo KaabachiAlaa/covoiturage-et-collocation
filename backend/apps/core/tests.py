@@ -166,6 +166,8 @@ class CarpoolApiTests(TestCase):
         admin = self.create_user("+21620000021")
         admin_group, _ = Group.objects.get_or_create(name="Admin")
         admin.groups.add(admin_group)
+        admin.is_staff = True
+        admin.save(update_fields=["is_staff"])
         self.authenticate(admin)
 
         response = self.client.post(
@@ -177,7 +179,9 @@ class CarpoolApiTests(TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["data"]["status"], DriverProfile.Status.APPROVED)
         self.assertTrue(response.data["data"]["id"])
-        self.assertTrue(self.client.get("/api/Profile").data["data"]["isAdmin"])
+        current_profile = self.client.get("/api/Profile").data["data"]
+        self.assertTrue(current_profile["isAdmin"])
+        self.assertTrue(current_profile["canModerate"])
 
         existing_admin = self.create_user("+21620000022")
         existing_admin.groups.add(admin_group)

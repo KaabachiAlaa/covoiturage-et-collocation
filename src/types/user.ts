@@ -9,6 +9,7 @@ export interface UserProfile {
   gender: Gender | null
   dateOfBirth: string | null
   isAdmin?: boolean
+  canModerate?: boolean
 }
 
 export interface DriverProfile {
