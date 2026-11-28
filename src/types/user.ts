@@ -8,6 +8,7 @@ export interface UserProfile {
   phoneNumber: string
   gender: Gender | null
   dateOfBirth: string | null
+  isAdmin?: boolean
 }
 
 export interface DriverProfile {

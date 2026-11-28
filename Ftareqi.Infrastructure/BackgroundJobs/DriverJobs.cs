@@ -7,7 +7,6 @@ using Ftareqi.Application.Interfaces.BackgroundJobs;
 using Ftareqi.Application.Interfaces.Orchestrators;
 using Ftareqi.Application.Interfaces.Repositories;
 using Ftareqi.Application.Interfaces.Services;
-using Ftareqi.Domain.Constants;
 using Ftareqi.Domain.Enums;
 using Ftareqi.Domain.Models;
 using Ftareqi.Domain.ValueObjects;
@@ -97,52 +96,9 @@ namespace Ftareqi.Infrastructure.BackgroundJobs
 				}).ToList();
 
 				await _unitOfWork.Images.AddRangeAsync(imageEntities);
-				var rolesResult = await _userClaimsService.GetUserRolesAsync(userId);
-				var isAdmin = rolesResult.IsSuccess && rolesResult.Data?.Contains(Roles.Admin, StringComparer.OrdinalIgnoreCase) == true;
-				var finalStatus = DriverStatus.Pending;
-
-				if (isAdmin)
-				{
-					var claimsResult = await _userClaimsService.GetUserClaimsAsync(userId);
-					var alreadyHasDriverClaim = claimsResult.IsSuccess
-						&& claimsResult.Data != null
-						&& claimsResult.Data.TryGetValue(CustomClaimTypes.IsDriver, out var driverClaim)
-						&& string.Equals(driverClaim, CustomClaimTypes.True, StringComparison.OrdinalIgnoreCase);
-					var driverClaimResult = alreadyHasDriverClaim
-						? null
-						: await _userClaimsService.AddClaimAsync(userId, CustomClaimTypes.IsDriver, CustomClaimTypes.True);
-
-					if (alreadyHasDriverClaim || driverClaimResult?.IsSuccess == true)
-					{
-						finalStatus = DriverStatus.Active;
-					}
-					else
-					{
-						_logger.LogWarning("Could not auto-approve admin driver profile {profileId}; driver claim was not added", driverProfileId);
-					}
-				}
-
-				await UpdateDriverStatusAsync(driverProfileId, finalStatus, commit: false);
+				await UpdateDriverStatusAsync(driverProfileId, DriverStatus.Pending, commit: false);
 				await _unitOfWork.SaveChangesAsync();
 				await _cache.RemoveDriverProfileCachesAsync(userId);
-
-				if (finalStatus == DriverStatus.Active)
-				{
-					var approvalNotification = new NotificationInput(
-						userId,
-						NotificationCategory.DriverRegistration,
-						NotificationEventCode.Approved,
-						driverProfileId.ToString(),
-						new NotificationMetadata { Preview = "Your admin driver profile was activated automatically after document upload." });
-					try
-					{
-						await _notificationOrchestrator.NotifyAsync(approvalNotification);
-					}
-					catch (Exception notificationError)
-					{
-						_logger.LogWarning(notificationError, "Could not send auto-approval notification for admin driver profile {profileId}", driverProfileId);
-					}
-				}
 
 				_logger.LogInformation(
 					"Successfully uploaded {count} images for driver profile {profileId}",

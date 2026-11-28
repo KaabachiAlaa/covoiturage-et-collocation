@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useSyncExternalStore } from "react"
+import { useSyncExternalStore } from "react"
 import Link from "next/link"
 import useSWR from "swr"
 import { ArrowLeft, Loader2 } from "lucide-react"
@@ -11,8 +11,8 @@ import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { DriverSetupForm } from "@/components/covoiturage/driver-setup-form"
 import { PublishRideForm } from "@/components/covoiturage/publish-ride-form"
-import { getErrorMessage, refreshAccessToken } from "@/services/api-client"
-import { decodeClaims, tokenStore } from "@/services/token-store"
+import { getErrorMessage } from "@/services/api-client"
+import { tokenStore } from "@/services/token-store"
 import { usersService } from "@/services/users.service"
 
 function hasSession() {
@@ -21,25 +21,12 @@ function hasSession() {
 
 export default function PublishRidePage() {
   const isAuthenticated = useSyncExternalStore(tokenStore.subscribe, hasSession, () => false)
-  const isAdmin = useSyncExternalStore(
-    tokenStore.subscribe,
-    () => decodeClaims(tokenStore.getAccessToken())?.roles.includes("Admin") ?? false,
-    () => false,
-  )
   const { data: user, error: userError, isLoading: userLoading } = useSWR(isAuthenticated ? "current-profile" : null, () => usersService.getProfile())
-  const adminClaimRefreshed = useRef(false)
+  const isAdmin = user?.isAdmin ?? false
   const { data: driverProfile, error: driverError, isLoading: driverLoading, mutate: mutateDriver } = useSWR(
     user?.id ? ["driver-profile", user.id] : null,
     () => usersService.getDriverProfile(),
-    {
-      refreshInterval: (latestProfile) => latestProfile?.status === "pending" ? 5000 : 0,
-      onSuccess: async (latestProfile) => {
-        if (isAdmin && latestProfile?.status === "approved" && !adminClaimRefreshed.current) {
-          adminClaimRefreshed.current = true
-          await refreshAccessToken()
-        }
-      },
-    },
+    { refreshInterval: (latestProfile) => latestProfile?.status === "pending" ? 5000 : 0 },
   )
   const { data: carProfile, error: carError, isLoading: carLoading, mutate: mutateCar } = useSWR(
     driverProfile ? ["driver-car", user?.id] : null,
@@ -70,7 +57,7 @@ export default function PublishRidePage() {
           <div className="mt-8 flex flex-col gap-6">
             <DriverSetupForm userId={user.id} driverProfile={driverProfile ?? null} carProfile={carProfile ?? null} onRefresh={() => void refreshDriverSetup()} isAdmin={isAdmin} />
             {canPublish && <PublishRideForm />}
-            {driverProfile?.status === "pending" && <Alert><Loader2 data-icon="inline-start" className="animate-spin" /><AlertTitle>{isAdmin ? "Traitement du dossier" : "En attente de validation"}</AlertTitle><AlertDescription>{isAdmin ? "Vos documents sont en cours de traitement ; votre dossier sera activé automatiquement dès que le téléversement sera terminé." : "Un administrateur doit approuver votre dossier conducteur avant que vous puissiez publier."}</AlertDescription></Alert>}
+            {driverProfile?.status === "pending" && <Alert><Loader2 data-icon="inline-start" className="animate-spin" /><AlertTitle>{isAdmin ? "Traitement du dossier" : "En attente de validation"}</AlertTitle><AlertDescription>{isAdmin ? "Le dossier de votre compte administrateur est approuvé automatiquement." : "Un administrateur doit approuver votre dossier conducteur avant que vous puissiez publier."}</AlertDescription></Alert>}
             {driverProfile?.status === "approved" && !carProfile && <Alert><AlertTitle>Véhicule requis</AlertTitle><AlertDescription>Enregistrez votre véhicule pour pouvoir publier un trajet.</AlertDescription></Alert>}
           </div>
         ) : (
