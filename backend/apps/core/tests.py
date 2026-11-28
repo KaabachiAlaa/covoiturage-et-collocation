@@ -1,10 +1,26 @@
 from datetime import timedelta
 from decimal import Decimal
 from django.contrib.auth.models import Group
-from django.test import TestCase
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+from io import StringIO
 from django.utils import timezone
 from rest_framework.test import APIClient
-from .models import Booking, Car, DriverProfile, Ride, RidePreferences, User
+from .models import (
+    Booking,
+    Car,
+    ColocationListing,
+    ColocationRoom,
+    ColocationRequest,
+    DriverProfile,
+    Ride,
+    RidePreferences,
+    RoommateProfile,
+    RoommateRequest,
+    User,
+    UserWallet,
+)
 
 
 class CarpoolApiTests(TestCase):
@@ -310,3 +326,48 @@ class CarpoolApiTests(TestCase):
         self.assertTrue(target.groups.filter(name="Moderator").exists())
         users = self.client.get("/api/admin/users")
         self.assertEqual(users.status_code, 200)
+
+
+class DemoSeedCommandTests(TestCase):
+    @override_settings(DEBUG=True)
+    def test_seed_creates_demo_marketplace_and_is_idempotent(self):
+        call_command("seed_demo", stdout=StringIO())
+        first_counts = (
+            User.objects.filter(phone__startswith="+21699999").count(),
+            DriverProfile.objects.count(),
+            Car.objects.count(),
+            Ride.objects.count(),
+            Booking.objects.count(),
+            ColocationListing.objects.count(),
+            ColocationRoom.objects.count(),
+            ColocationRequest.objects.count(),
+            RoommateProfile.objects.count(),
+            RoommateRequest.objects.count(),
+            UserWallet.objects.count(),
+        )
+
+        call_command("seed_demo", stdout=StringIO())
+        second_counts = (
+            User.objects.filter(phone__startswith="+21699999").count(),
+            DriverProfile.objects.count(),
+            Car.objects.count(),
+            Ride.objects.count(),
+            Booking.objects.count(),
+            ColocationListing.objects.count(),
+            ColocationRoom.objects.count(),
+            ColocationRequest.objects.count(),
+            RoommateProfile.objects.count(),
+            RoommateRequest.objects.count(),
+            UserWallet.objects.count(),
+        )
+
+        self.assertEqual(first_counts, (8, 3, 3, 6, 4, 4, 4, 1, 4, 1, 4))
+        self.assertEqual(second_counts, first_counts)
+        demo_admin = User.objects.get(phone="+21699999001")
+        self.assertTrue(demo_admin.is_superuser)
+        self.assertTrue(demo_admin.check_password("DemoOnly!2026"))
+
+    @override_settings(DEBUG=False)
+    def test_seed_refuses_to_run_outside_debug_mode(self):
+        with self.assertRaises(CommandError):
+            call_command("seed_demo", stdout=StringIO())
