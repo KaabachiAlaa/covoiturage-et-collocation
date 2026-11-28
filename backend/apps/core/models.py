@@ -129,8 +129,11 @@ class Booking(models.Model):
     class Status(models.TextChoices):
         PENDING = "pending", "Pending"
         ACCEPTED = "accepted", "Accepted"
+        CHECKED_IN = "checked_in", "Checked in"
+        STARTED = "started", "Started"
         DECLINED = "declined", "Declined"
         CANCELLED = "cancelled", "Cancelled"
+        EXPIRED = "expired", "Expired"
         COMPLETED = "completed", "Completed"
 
     ride = models.ForeignKey(Ride, on_delete=models.PROTECT, related_name="bookings")

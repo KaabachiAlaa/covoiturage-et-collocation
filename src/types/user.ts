@@ -1,26 +1,20 @@
 import type { Gender } from "./api"
 
-/** Ftareqi.Domain.Enums.DriverStatus — values not exposed with labels in DTOs, kept numeric */
-export type DriverStatus = number
+export type DriverStatus = "pending" | "approved" | "rejected" | "suspended"
 
 export interface UserProfile {
-  id?: string | null
-  fullName?: string | null
-  gender: Gender
-  createdAt: string
-  userImage?: string | null
-  phoneNumber?: string | null
-  isDriver: boolean
-  phoneNumberConfirmed: boolean
-  driverId?: number | null
-  tripsTakenCount: number
+  id: string
+  fullName: string
+  phoneNumber: string
+  gender: Gender | null
+  dateOfBirth: string | null
 }
 
 export interface DriverProfile {
   id: number
-  licenseExpiryDate: string
+  licenseExpiryDate?: string | null
   status: DriverStatus
-  createdAt: string
+  createdAt?: string
   driverProfilePhoto?: string | null
   driverLicenseFront?: string | null
   driverLicenseBack?: string | null
@@ -34,23 +28,17 @@ export interface CarProfile {
   color: string
   plate: string
   numOfSeats: number
-  licenseExpiryDate: string
-  createdAt: string
+  licenseExpiryDate?: string | null
+  createdAt?: string
   carPhoto?: string | null
   carLicenseFront?: string | null
   carLicenseBack?: string | null
 }
 
 export interface PublicDriverProfile {
-  name?: string | null
-  gender: Gender
-  joinedAt?: string | null
-  driverImg?: string | null
-  rating?: number | null
-  tripsTaken: number
-  carImg?: string | null
-  carModel?: string | null
-  carPlate?: string | null
+  userId: string
+  fullName: string
+  status: DriverStatus
 }
 
 export interface Review {
@@ -58,7 +46,9 @@ export interface Review {
   textReview?: string | null
   stars: number
   createdAt: string
-  updatedAt: string
+  updatedAt?: string
+  driverName?: string
+  rideBookingId?: number
 }
 
 export interface CreateReviewRequest {
@@ -68,18 +58,15 @@ export interface CreateReviewRequest {
 }
 
 export interface Wallet {
-  id: number
-  balance: number
-  lockedBalance: number
-  isLocked: boolean
-  createdAt: string
-  updatedAt?: string | null
+  balance: string
+  lockedBalance: string
+  currency: string
 }
 
 export interface DriverProfileForm {
-  driverProfilePhoto: File
-  driverLicenseFront: File
-  driverLicenseBack: File
+  driverProfilePhoto?: File
+  driverLicenseFront?: File
+  driverLicenseBack?: File
   licenseExpiryDate: string
 }
 
@@ -89,7 +76,7 @@ export interface CarForm {
   plate: string
   licenseExpiryDate: string
   numOfSeats: number
-  carPhoto: File
-  carLicenseFront: File
-  carLicenseBack: File
+  carPhoto?: File
+  carLicenseFront?: File
+  carLicenseBack?: File
 }

@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import datetime, timedelta
+from django.db.models import Avg
 from math import asin, cos, radians, sin, sqrt
 from django.db import transaction
 from django.utils import timezone
@@ -44,6 +45,7 @@ def ride_json(ride):
         "driverUserId": str(ride.driver.user_id),
         "driverName": ride.driver.user.full_name,
         "driverImgUrl": ride.driver.user.profile_image.url if ride.driver.user.profile_image else "",
+        "driverRate": float(ride.driver_rate) if getattr(ride, "driver_rate", None) is not None else None,
         "startAddress": ride.start_address,
         "endAddress": ride.end_address,
         "startLatitude": float(ride.start_latitude),
@@ -65,32 +67,84 @@ def ride_json(ride):
 
 class RideSearchView(ApiView):
     permission_classes = [AllowAny]
-    authentication_classes = []
 
     def get(self, request):
         now = timezone.now()
-        qs = Ride.objects.select_related("driver__user", "preferences").filter(status=Ride.Status.SCHEDULED, available_seats__gt=0, departure_time__gte=now)
+        request_time = now
+        qs = Ride.objects.select_related("driver__user", "preferences").annotate(driver_rate=Avg("driver__reviews__stars")).filter(status=Ride.Status.SCHEDULED, available_seats__gt=0, departure_time__gte=now)
+        if getattr(request.user, "is_authenticated", False):
+            qs = qs.exclude(driver__user=request.user)
         start_lat = as_float(request, "Criteria.StartLatitude", "startLatitude")
         start_lon = as_float(request, "Criteria.StartLongitude", "startLongitude")
         end_lat = as_float(request, "Criteria.EndLatitude", "endLatitude")
         end_lon = as_float(request, "Criteria.EndLongitude", "endLongitude")
-        if start_lat is not None and start_lon is not None:
-            qs = qs.filter(start_latitude__range=(start_lat - 0.45, start_lat + 0.45), start_longitude__range=(start_lon - 0.55, start_lon + 0.55))
-        if end_lat is not None and end_lon is not None:
-            qs = qs.filter(end_latitude__range=(end_lat - 0.45, end_lat + 0.45), end_longitude__range=(end_lon - 0.55, end_lon + 0.55))
+        criteria_seats = as_float(request, "Criteria.Seats", "seats")
+        minimum_seats = max(int(criteria_seats or 1), 1)
+        qs = qs.filter(available_seats__gte=minimum_seats)
+
         raw_date = request.query_params.get("Criteria.DepartureTime") or request.query_params.get("departureTime")
         if raw_date:
-            try:
-                target = datetime.fromisoformat(raw_date.replace("Z", "+00:00"))
-                if timezone.is_naive(target):
-                    target = timezone.make_aware(target)
-                qs = qs.filter(departure_time__date=target.date())
-            except ValueError:
-                pass
-        page = max(int(request.query_params.get("Page", request.query_params.get("page", 1))), 1)
-        page_size = min(max(int(request.query_params.get("PageSize", request.query_params.get("pageSize", 20))), 1), 100)
-        total = qs.count()
-        items = [ride_json(ride) for ride in qs.order_by("departure_time")[(page - 1) * page_size:page * page_size]]
+            target = parse_datetime(raw_date.replace("Z", "+00:00"))
+            if target is None:
+                return ok({"message": "Departure time must be a valid ISO date-time."}, status=status.HTTP_400_BAD_REQUEST)
+            if timezone.is_naive(target):
+                target = timezone.make_aware(target)
+            request_time = target
+            qs = qs.filter(departure_time__gte=target - timedelta(days=2), departure_time__lt=target + timedelta(days=3))
+
+        radius_km = 10.0
+        for latitude, longitude, prefix in (
+            (start_lat, start_lon, "start"),
+            (end_lat, end_lon, "end"),
+        ):
+            if latitude is None or longitude is None:
+                continue
+            if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+                return ok({"message": "Search coordinates are outside valid latitude/longitude ranges."}, status=status.HTTP_400_BAD_REQUEST)
+            latitude_delta = radius_km / 111.0
+            longitude_delta = radius_km / max(111.0 * abs(cos(radians(latitude))), 0.01)
+            qs = qs.filter(**{
+                f"{prefix}_latitude__range": (latitude - latitude_delta, latitude + latitude_delta),
+                f"{prefix}_longitude__range": (longitude - longitude_delta, longitude + longitude_delta),
+            })
+
+        candidates = list(qs)
+        if start_lat is not None and start_lon is not None:
+            candidates = [ride for ride in candidates if haversine_km(start_lat, start_lon, float(ride.start_latitude), float(ride.start_longitude)) <= radius_km]
+        if end_lat is not None and end_lon is not None:
+            candidates = [ride for ride in candidates if haversine_km(end_lat, end_lon, float(ride.end_latitude), float(ride.end_longitude)) <= radius_km]
+
+        raw_filter = request.query_params.get("Filters") or request.query_params.get("filters")
+        descending = str(request.query_params.get("SortDescending", request.query_params.get("sortDescending", "false"))).lower() == "true"
+        has_criteria = any(value is not None for value in (start_lat, start_lon, end_lat, end_lon)) or bool(raw_date)
+        if has_criteria:
+            def sort_key(ride):
+                start_distance = haversine_km(start_lat, start_lon, float(ride.start_latitude), float(ride.start_longitude)) if start_lat is not None and start_lon is not None else 0
+                end_distance = haversine_km(end_lat, end_lon, float(ride.end_latitude), float(ride.end_longitude)) if end_lat is not None and end_lon is not None else 0
+                filter_name = (raw_filter or "").lower()
+                if filter_name == "cheapest":
+                    secondary = float(ride.price_per_seat)
+                elif filter_name == "highestrate":
+                    secondary = float(getattr(ride, "driver_rate", 0) or 0)
+                else:
+                    secondary = ride.departure_time.timestamp()
+                if descending:
+                    secondary = -secondary
+                return (abs((ride.departure_time - request_time).total_seconds()), start_distance + end_distance, secondary)
+            candidates.sort(key=sort_key)
+        elif raw_filter and raw_filter.lower() == "cheapest":
+            candidates.sort(key=lambda ride: ride.price_per_seat, reverse=descending)
+        elif raw_filter and raw_filter.lower() == "highestrate":
+            candidates.sort(key=lambda ride: float(getattr(ride, "driver_rate", 0) or 0), reverse=descending)
+        else:
+            candidates.sort(key=lambda ride: ride.departure_time, reverse=descending)
+        try:
+            page = max(int(request.query_params.get("Page", request.query_params.get("page", 1))), 1)
+            page_size = min(max(int(request.query_params.get("PageSize", request.query_params.get("pageSize", 20))), 1), 100)
+        except (TypeError, ValueError):
+            return ok({"message": "Page and pageSize must be integers."}, status=status.HTTP_400_BAD_REQUEST)
+        total = len(candidates)
+        items = [ride_json(ride) for ride in candidates[(page - 1) * page_size:page * page_size]]
         return ok({"items": items, "page": page, "pageSize": page_size, "totalCount": total, "totalPages": (total + page_size - 1) // page_size})
 
 
@@ -207,27 +261,44 @@ class RideActionView(ApiView):
                     return ok({"message": "Coordinates are outside valid ranges."}, status=status.HTTP_400_BAD_REQUEST)
                 target_lat = float(ride.end_latitude if action == "end" else ride.start_latitude)
                 target_lon = float(ride.end_longitude if action == "end" else ride.start_longitude)
-                if haversine_km(latitude, longitude, target_lat, target_lon) > 1:
-                    return ok({"message": "The driver must be within 1 km of the ride checkpoint."}, status=status.HTTP_400_BAD_REQUEST)
+                if haversine_km(latitude, longitude, target_lat, target_lon) > 0.2:
+                    return ok({"message": "The driver must be within 200 metres of the ride checkpoint."}, status=status.HTTP_400_BAD_REQUEST)
+            now = timezone.now()
+            if action == "check-in":
+                ideal_arrival = ride.departure_time - timedelta(minutes=ride.waiting_time_minutes)
+                if now < ideal_arrival - timedelta(minutes=7):
+                    return ok({"message": "You arrived too early to check in."}, status=status.HTTP_409_CONFLICT)
+            if action == "start" and now >= ride.departure_time + timedelta(minutes=10):
+                from .models import Booking, Notification
+                ride.status = Ride.Status.CANCELLED
+                ride.cancelled_at = now
+                ride.save(update_fields=["status", "cancelled_at", "updated_at"])
+                for booking in ride.bookings.select_for_update().filter(status__in=[Booking.Status.PENDING, Booking.Status.ACCEPTED, Booking.Status.CHECKED_IN]):
+                    booking.status = Booking.Status.CANCELLED
+                    booking.cancelled_at = now
+                    booking.save(update_fields=["status", "cancelled_at", "updated_at"])
+                    Notification.objects.create(user=booking.passenger, category="ride_cancelled", title="Ride cancelled", body="The driver did not start the ride before the deadline.", data={"rideId": ride.pk, "bookingId": booking.pk})
+                return ok({"message": "Ride was cancelled because the start deadline passed."}, status=status.HTTP_409_CONFLICT)
             expected, target, timestamp = transitions[action]
             if ride.status != expected:
                 return ok({"message": f"Cannot {action} a ride in state {ride.status}."}, status=status.HTTP_409_CONFLICT)
             ride.status = target
             setattr(ride, timestamp, timezone.now())
             ride.save(update_fields=["status", timestamp, "updated_at"])
-            if action in {"cancel", "end"}:
-                from .models import Booking, Notification
-                active_statuses = [Booking.Status.PENDING, Booking.Status.ACCEPTED] if action == "cancel" else [Booking.Status.ACCEPTED]
-                active_bookings = ride.bookings.select_for_update().filter(status__in=active_statuses)
-                for booking in active_bookings:
-                    if action == "cancel":
-                        booking.status = Booking.Status.CANCELLED
-                        booking.cancelled_at = timezone.now()
-                        notification = ("ride_cancelled", "Ride cancelled", "The driver cancelled this ride.")
-                        booking.save(update_fields=["status", "cancelled_at", "updated_at"])
-                    else:
-                        booking.status = Booking.Status.COMPLETED
-                        notification = ("ride_completed", "Ride completed", "Your ride has been marked as completed.")
-                        booking.save(update_fields=["status", "updated_at"])
-                    Notification.objects.create(user=booking.passenger, category=notification[0], title=notification[1], body=notification[2], data={"rideId": ride.pk, "bookingId": booking.pk})
+            from .models import Booking, Notification
+            booking_transitions = {
+                "cancel": ([Booking.Status.PENDING, Booking.Status.ACCEPTED], Booking.Status.CANCELLED, "ride_cancelled", "Ride cancelled", "The driver cancelled this ride."),
+                "check-in": ([Booking.Status.ACCEPTED], Booking.Status.CHECKED_IN, "driver_checked_in", "Driver arrived", "The driver has arrived at the pickup point."),
+                "start": ([Booking.Status.CHECKED_IN], Booking.Status.STARTED, "ride_started", "Ride started", "The ride has started."),
+                "end": ([Booking.Status.STARTED], Booking.Status.COMPLETED, "ride_completed", "Ride completed", "Your ride has been marked as completed."),
+            }
+            previous_statuses, booking_target, category, title, body = booking_transitions[action]
+            for booking in ride.bookings.select_for_update().filter(status__in=previous_statuses):
+                booking.status = booking_target
+                fields = ["status", "updated_at"]
+                if booking_target == Booking.Status.CANCELLED:
+                    booking.cancelled_at = now
+                    fields.append("cancelled_at")
+                booking.save(update_fields=fields)
+                Notification.objects.create(user=booking.passenger, category=category, title=title, body=body, data={"rideId": ride.pk, "bookingId": booking.pk})
         return ok({"rideId": ride.pk, "status": RIDE_STATUS_VALUES[ride.status]})

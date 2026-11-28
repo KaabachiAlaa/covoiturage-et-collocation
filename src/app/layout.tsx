@@ -7,7 +7,7 @@ const geistMono = Geist_Mono({ variable: "--font-geist-mono", subsets: ["latin"]
 
 export const metadata: Metadata = {
   title: "Covoiturage et Colocation | Voyagez ensemble en Tunisie",
-  description: "Trouvez et partagez des trajets partout en Tunisie. Une mobilité plus simple, plus économique et plus humaine.",
+  description: "Trouvez des trajets à partager et des logements en colocation partout en Tunisie. Une mobilité et un quotidien plus simples.",
 }
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

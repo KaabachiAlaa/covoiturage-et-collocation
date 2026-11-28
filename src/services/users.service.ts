@@ -11,9 +11,10 @@ import type {
 } from "@/types/user"
 import { apiRequest } from "./api-client"
 
-function toFormData(values: Record<string, string | number | File>) {
+function toFormData(values: Record<string, string | number | File | undefined>) {
   const form = new FormData()
   for (const [key, value] of Object.entries(values)) {
+    if (value === undefined) continue
     form.append(key.charAt(0).toUpperCase() + key.slice(1), value instanceof File ? value : String(value))
   }
   return form
@@ -22,9 +23,9 @@ function toFormData(values: Record<string, string | number | File>) {
 export const usersService = {
   getProfile: () => apiRequest<UserProfile>("/api/Profile"),
 
-  getDriverProfile: () => apiRequest<DriverProfile>("/api/Profile/driver"),
+  getDriverProfile: () => apiRequest<DriverProfile | null>("/api/Profile/driver"),
 
-  getCarProfile: () => apiRequest<CarProfile>("/api/Profile/driver/car"),
+  getCarProfile: () => apiRequest<CarProfile | null>("/api/Profile/driver/car"),
 
   getPublicDriverProfile: (userId: string) =>
     apiRequest<PublicDriverProfile>(`/api/Profile/driver/${encodeURIComponent(userId)}`),

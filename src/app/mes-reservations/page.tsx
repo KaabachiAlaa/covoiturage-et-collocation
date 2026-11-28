@@ -18,6 +18,7 @@ const statusLabels: Record<BookingStatus, string> = {
   [BookingStatus.Declined]: "Refusée",
   [BookingStatus.Cancelled]: "Annulée",
   [BookingStatus.Completed]: "Terminée",
+  [BookingStatus.Expired]: "Expirée",
 }
 
 function formatDate(value: string) {

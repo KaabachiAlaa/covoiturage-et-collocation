@@ -69,18 +69,39 @@ class CarpoolApiTests(TestCase):
         created = self.client.post("/api/ride-bookings", {"rideId": ride.pk, "numOfSeats": 2}, format="json")
         self.assertEqual(created.status_code, 201)
         ride.refresh_from_db()
-        self.assertEqual(ride.available_seats, 1)
+        self.assertEqual(ride.available_seats, 3)
         booking_id = created.data["data"]["bookingId"]
         self.authenticate(driver)
         accepted = self.client.post(f"/api/ride-bookings/{booking_id}/accept")
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.data["data"]["status"], 1)
+        ride.refresh_from_db()
+        self.assertEqual(ride.available_seats, 1)
         self.authenticate(passenger)
         cancelled = self.client.post(f"/api/ride-bookings/{booking_id}/cancel")
         self.assertEqual(cancelled.status_code, 200)
         ride.refresh_from_db()
         self.assertEqual(ride.available_seats, 3)
         self.assertEqual(Booking.objects.get(pk=booking_id).status, Booking.Status.CANCELLED)
+
+    def test_expired_booking_cannot_be_accepted_and_does_not_reserve_seats(self):
+        driver = self.create_user("+21620000010")
+        passenger = self.create_user("+21620000011")
+        profile = DriverProfile.objects.create(user=driver, status=DriverProfile.Status.APPROVED)
+        ride = Ride.objects.create(
+            driver=profile, start_latitude=Decimal("36.806500"), start_longitude=Decimal("10.181500"),
+            start_address="Tunis", end_latitude=Decimal("35.825600"), end_longitude=Decimal("10.636990"),
+            end_address="Sousse", departure_time=timezone.now() + timedelta(days=1),
+            total_seats=2, available_seats=2, price_per_seat=Decimal("18.00"),
+        )
+        booking = Booking.objects.create(ride=ride, passenger=passenger, num_of_seats=1, expires_at=timezone.now() - timedelta(minutes=1))
+        self.authenticate(driver)
+        response = self.client.post(f"/api/ride-bookings/{booking.pk}/accept")
+        self.assertEqual(response.status_code, 409)
+        booking.refresh_from_db()
+        ride.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.EXPIRED)
+        self.assertEqual(ride.available_seats, 2)
 
     def test_colocation_listing_requires_auth_and_is_searchable(self):
         owner = self.create_user("+21620000006")
@@ -102,12 +123,12 @@ class CarpoolApiTests(TestCase):
         profile = DriverProfile.objects.create(user=driver, status=DriverProfile.Status.APPROVED)
         Car.objects.create(driver=profile, model="Compact", color="Blue", plate="TEST-001", num_of_seats=4)
         self.authenticate(driver)
-        departure = (timezone.now() + timedelta(days=1)).isoformat()
+        departure = (timezone.now() + timedelta(minutes=5)).isoformat()
         payload = {
             "startLatitude": 36.8065, "startLongitude": 10.1815, "startAddress": "Tunis",
             "endLatitude": 35.8256, "endLongitude": 10.63699, "endAddress": "Sousse",
             "departureTime": departure, "totalSeats": 3, "pricePerSeat": 18,
-            "waitingTimeMinutes": 5,
+            "waitingTimeMinutes": 0,
             "ridePreferences": {"musicAllowed": True, "noSmoking": True, "petsWelcomed": False, "openToConversation": True},
         }
         created = self.client.post("/api/rides", payload, format="json")
@@ -128,6 +149,24 @@ class CarpoolApiTests(TestCase):
         self.assertEqual(ended.status_code, 200)
         ride = Ride.objects.get(pk=ride_id)
         self.assertEqual(ride.status, Ride.Status.COMPLETED)
+
+    def test_driver_onboarding_and_admin_approval(self):
+        driver = self.create_user("+21620000012")
+        self.authenticate(driver)
+        profile = self.client.post(f"/api/users/{driver.pk}/driver-profile", {"LicenseExpiryDate": "2030-01-01"}, format="json")
+        self.assertEqual(profile.status_code, 201)
+        self.assertEqual(profile.data["data"]["status"], DriverProfile.Status.PENDING)
+        car = self.client.post(f"/api/users/{driver.pk}/driver-profile/car", {
+            "Model": "Compact", "Color": "Blue", "Plate": "TEST-012", "NumOfSeats": 4,
+        }, format="json")
+        self.assertEqual(car.status_code, 201)
+        admin = self.create_user("+21620000013")
+        admin.is_staff = True
+        admin.save(update_fields=["is_staff"])
+        self.authenticate(admin)
+        approved = self.client.post(f"/api/moderator/driver-requests/{driver.pk}/approve")
+        self.assertEqual(approved.status_code, 200)
+        self.assertEqual(approved.data["data"]["status"], DriverProfile.Status.APPROVED)
 
     def test_roommate_preferences_search_and_request_approval(self):
         seeker = self.create_user("+21620000008")

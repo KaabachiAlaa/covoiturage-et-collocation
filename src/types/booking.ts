@@ -6,6 +6,7 @@ export enum BookingStatus {
   Declined = 2,
   Cancelled = 3,
   Completed = 4,
+  Expired = 5,
 }
 
 export interface Booking {
