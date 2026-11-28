@@ -2,19 +2,25 @@ from django.db import transaction
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 from .models import Booking, Notification, Ride
 from .ride_views import ride_json
 
+BOOKING_STATUS_VALUES = {
+    Booking.Status.PENDING: 0,
+    Booking.Status.ACCEPTED: 1,
+    Booking.Status.DECLINED: 2,
+    Booking.Status.CANCELLED: 3,
+    Booking.Status.COMPLETED: 4,
+}
+
 
 def booking_json(booking):
-    status_values = {Booking.Status.PENDING: 0, Booking.Status.ACCEPTED: 1, Booking.Status.DECLINED: 2, Booking.Status.CANCELLED: 3, Booking.Status.COMPLETED: 4}
     ride = booking.ride
     return {
         "bookingId": booking.pk,
         "rideId": booking.ride_id,
-        "status": status_values[booking.status],
+        "status": BOOKING_STATUS_VALUES[booking.status],
         "bookedAt": booking.booked_at.isoformat(),
         "departureTime": ride.departure_time.isoformat(),
         "seats": booking.num_of_seats,
@@ -32,7 +38,7 @@ def page_result(items, page=1, page_size=20):
     return {"items": items, "page": page, "pageSize": page_size, "totalCount": total, "totalPages": (total + page_size - 1) // page_size}
 
 
-class BookingCollectionView(APIView):
+class BookingCollectionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -66,7 +72,7 @@ class BookingCollectionView(APIView):
         return ok(booking_json(booking), status=status.HTTP_201_CREATED)
 
 
-class BookingDetailView(APIView):
+class BookingDetailView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, booking_id):
@@ -79,7 +85,7 @@ class BookingDetailView(APIView):
         return ok(booking_json(booking))
 
 
-class UserBookingsView(APIView):
+class UserBookingsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, period):
@@ -95,7 +101,7 @@ class UserBookingsView(APIView):
         return ok({"items": [booking_json(item) for item in rows], "page": page, "pageSize": size, "totalCount": total, "totalPages": (total + size - 1) // size})
 
 
-class DriverBookingRequestsView(APIView):
+class DriverBookingRequestsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -103,7 +109,7 @@ class DriverBookingRequestsView(APIView):
         return ok(page_result([booking_json(item) for item in qs[:100]], page_size=100))
 
 
-class BookingActionView(APIView):
+class BookingActionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, booking_id, action):
@@ -137,4 +143,4 @@ class BookingActionView(APIView):
                 ride.available_seats = min(ride.total_seats, ride.available_seats + booking.num_of_seats)
                 ride.save(update_fields=["available_seats", "updated_at"])
             booking.save(update_fields=["status", "cancelled_at", "updated_at"])
-        return ok({"bookingId": booking.pk, "status": booking.status})
+        return ok({"bookingId": booking.pk, "status": BOOKING_STATUS_VALUES[booking.status]})

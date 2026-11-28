@@ -1,11 +1,9 @@
 from decimal import Decimal, InvalidOperation
-from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 from .models import RoommateProfile, RoommateRequest
 
 
@@ -18,7 +16,7 @@ def profile_data(profile):
     }
 
 
-class MyRoommateProfileView(APIView):
+class MyRoommateProfileView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -34,11 +32,13 @@ class MyRoommateProfileView(APIView):
             maximum = Decimal(str(request.data.get("maxMonthlyBudget")))
         except (InvalidOperation, TypeError):
             return ok({"message": "Valid minMonthlyBudget and maxMonthlyBudget values are required."}, status=status.HTTP_400_BAD_REQUEST)
-        if minimum < 0 or maximum < minimum:
-            return ok({"message": "Budget values must be non-negative and maximum must be at least minimum."}, status=status.HTTP_400_BAD_REQUEST)
+        if not minimum.is_finite() or not maximum.is_finite() or minimum < 0 or maximum < minimum:
+            return ok({"message": "Budget values must be finite, non-negative, and maximum must be at least minimum."}, status=status.HTTP_400_BAD_REQUEST)
         move_in = request.data.get("moveInDate") or None
-        if move_in and not parse_date(str(move_in)):
-            return ok({"message": "moveInDate must be an ISO date."}, status=status.HTTP_400_BAD_REQUEST)
+        if move_in:
+            move_in = parse_date(str(move_in))
+            if not move_in:
+                return ok({"message": "moveInDate must be an ISO date."}, status=status.HTTP_400_BAD_REQUEST)
         city = str(request.data.get("city", "")).strip()
         if not city or len(city) > 100:
             return ok({"message": "A city name of at most 100 characters is required."}, status=status.HTTP_400_BAD_REQUEST)
@@ -60,7 +60,7 @@ class MyRoommateProfileView(APIView):
         return ok(profile_data(profile))
 
 
-class RoommateSearchView(APIView):
+class RoommateSearchView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -78,7 +78,7 @@ class RoommateSearchView(APIView):
         return ok({"items": [profile_data(row) for row in rows], "page": page, "pageSize": size, "totalCount": total, "totalPages": (total + size - 1) // size})
 
 
-class RoommateRequestsView(APIView):
+class RoommateRequestsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -105,7 +105,7 @@ class RoommateRequestsView(APIView):
         return ok({"id": row.pk, "status": row.status}, status=status.HTTP_201_CREATED)
 
 
-class RoommateRequestDecisionView(APIView):
+class RoommateRequestDecisionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, request_id, decision):

@@ -1,4 +1,10 @@
+from drf_spectacular.types import OpenApiTypes
 from rest_framework.response import Response
+from rest_framework.views import APIView
+
+
+class ApiView(APIView):
+    serializer_class = OpenApiTypes.OBJECT
 
 
 def ok(data=None, status=200, message=None):

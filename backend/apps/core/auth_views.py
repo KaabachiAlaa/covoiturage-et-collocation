@@ -4,9 +4,8 @@ from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken, TokenError
-from .api import ok, token_payload, serialize_user
+from .api import ApiView, ok, token_payload, serialize_user
 from .models import User
 
 
@@ -36,7 +35,7 @@ class RegisterSerializer(serializers.Serializer):
         return value
 
 
-class RegisterView(APIView):
+class RegisterView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -51,7 +50,7 @@ class RegisterView(APIView):
         return ok(token_payload(user, RefreshToken.for_user(user)), status=status.HTTP_201_CREATED)
 
 
-class LoginView(APIView):
+class LoginView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -63,7 +62,7 @@ class LoginView(APIView):
         return ok(token_payload(user, RefreshToken.for_user(user)))
 
 
-class RefreshView(APIView):
+class RefreshView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -80,7 +79,7 @@ class RefreshView(APIView):
             return ok({"message": "Refresh token is invalid or expired."}, status=status.HTTP_401_UNAUTHORIZED)
 
 
-class LogoutView(APIView):
+class LogoutView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -93,7 +92,7 @@ class LogoutView(APIView):
         return ok(None, status=status.HTTP_204_NO_CONTENT)
 
 
-class LogoutAllView(APIView):
+class LogoutAllView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
@@ -103,14 +102,14 @@ class LogoutAllView(APIView):
         return ok(None, status=status.HTTP_204_NO_CONTENT)
 
 
-class ProfileView(APIView):
+class ProfileView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
         return ok(serialize_user(request.user))
 
 
-class DriverProfileView(APIView):
+class DriverProfileView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -139,7 +138,7 @@ class DriverProfileView(APIView):
         return ok({"id": profile.id, "status": profile.status}, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
 
-class CarProfileView(APIView):
+class CarProfileView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -176,7 +175,7 @@ class CarProfileView(APIView):
         return ok({"id": car.id, "model": car.model, "color": car.color, "plate": car.plate, "numOfSeats": car.num_of_seats}, status=status.HTTP_201_CREATED)
 
 
-class PublicDriverProfileView(APIView):
+class PublicDriverProfileView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -189,7 +188,7 @@ class PublicDriverProfileView(APIView):
         return ok({"userId": str(profile.user_id), "fullName": profile.user.full_name, "status": profile.status})
 
 
-class ApproveDriverView(APIView):
+class ApproveDriverView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, driver_id, action):
@@ -205,7 +204,7 @@ class ApproveDriverView(APIView):
         return ok({"userId": str(profile.user_id), "status": profile.status})
 
 
-class PendingDriversView(APIView):
+class PendingDriversView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -216,7 +215,7 @@ class PendingDriversView(APIView):
         return ok([{"userId": str(row.user_id), "fullName": row.user.full_name, "phoneNumber": row.user.phone, "status": row.status} for row in rows])
 
 
-class ChangePasswordView(APIView):
+class ChangePasswordView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):

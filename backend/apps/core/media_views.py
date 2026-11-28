@@ -1,10 +1,9 @@
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 
 
-class ProfileImageView(APIView):
+class ProfileImageView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):

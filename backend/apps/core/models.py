@@ -105,8 +105,16 @@ class Ride(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        indexes = [models.Index(fields=["status", "departure_time"])]
-        constraints = [models.CheckConstraint(condition=models.Q(available_seats__lte=models.F("total_seats")), name="ride_available_not_over_total")]
+        indexes = [
+            models.Index(fields=["status", "departure_time"]),
+            models.Index(fields=["start_latitude", "start_longitude", "departure_time"]),
+            models.Index(fields=["end_latitude", "end_longitude", "departure_time"]),
+        ]
+        constraints = [
+            models.CheckConstraint(condition=models.Q(total_seats__gt=0), name="ride_total_seats_positive"),
+            models.CheckConstraint(condition=models.Q(available_seats__lte=models.F("total_seats")), name="ride_available_not_over_total"),
+            models.CheckConstraint(condition=models.Q(price_per_seat__gte=0), name="ride_price_not_negative"),
+        ]
 
 
 class RidePreferences(models.Model):
@@ -216,6 +224,9 @@ class RoommateProfile(models.Model):
     lifestyle_preferences = models.JSONField(default=dict, blank=True)
     discoverable = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.CheckConstraint(condition=models.Q(max_monthly_budget__gte=models.F("min_monthly_budget")), name="roommate_max_budget_not_below_min")]
 
 
 class RoommateRequest(models.Model):

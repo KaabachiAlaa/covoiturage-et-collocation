@@ -119,6 +119,15 @@ class CarpoolApiTests(TestCase):
         self.assertEqual(search.data["data"]["items"][0]["rideId"], ride_id)
         detail = self.client.get(f"/api/rides/{ride_id}")
         self.assertEqual(detail.status_code, 200)
+        self.authenticate(driver)
+        check_in = self.client.post(f"/api/rides/{ride_id}/check-in", {"latitude": 36.8065, "longitude": 10.1815}, format="json")
+        self.assertEqual(check_in.status_code, 200)
+        started = self.client.post(f"/api/rides/{ride_id}/start", {"latitude": 36.8065, "longitude": 10.1815}, format="json")
+        self.assertEqual(started.status_code, 200)
+        ended = self.client.post(f"/api/rides/{ride_id}/end", {"latitude": 35.8256, "longitude": 10.63699}, format="json")
+        self.assertEqual(ended.status_code, 200)
+        ride = Ride.objects.get(pk=ride_id)
+        self.assertEqual(ride.status, Ride.Status.COMPLETED)
 
     def test_roommate_preferences_search_and_request_approval(self):
         seeker = self.create_user("+21620000008")

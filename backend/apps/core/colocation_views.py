@@ -2,8 +2,7 @@ from decimal import Decimal, InvalidOperation
 from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 from .models import ColocationListing, ColocationRequest, ColocationRoom
 
 
@@ -24,7 +23,7 @@ def listing_json(listing, include_rooms=True):
     return result
 
 
-class ListingView(APIView):
+class ListingView(ApiView):
     def get_permissions(self):
         return [AllowAny()] if self.request.method == "GET" else [IsAuthenticated()]
 
@@ -123,28 +122,26 @@ class ListingInputSerializer(serializers.ModelSerializer):
         return instance
 
 
-class RoomView(APIView):
+class RoomView(ApiView):
     permission_classes = [IsAuthenticated]
 
+    @transaction.atomic
     def post(self, request, listing_id):
         try:
-            listing = ColocationListing.objects.get(pk=listing_id, owner=request.user)
+            listing = ColocationListing.objects.select_for_update().get(pk=listing_id, owner=request.user)
         except ColocationListing.DoesNotExist:
             return ok({"message": "Owned listing not found."}, status=status.HTTP_404_NOT_FOUND)
-        data = request.data
-        try:
-            room = ColocationRoom.objects.create(
-                listing=listing, title=data["title"], description=data.get("description", ""),
-                monthly_rent=data.get("monthlyRent", data.get("monthly_rent")),
-                is_available=data.get("isAvailable", True),
-            )
-        except (KeyError, TypeError, ValueError):
-            return ok({"message": "title and monthlyRent are required."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = RoomInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        room = serializer.save(listing=listing)
+        listing.available_rooms += 1
+        listing.save(update_fields=["available_rooms", "updated_at"])
         return ok(room_json(room), status=status.HTTP_201_CREATED)
 
+    @transaction.atomic
     def patch(self, request, listing_id, room_id):
         try:
-            room = ColocationRoom.objects.get(pk=room_id, listing_id=listing_id, listing__owner=request.user)
+            room = ColocationRoom.objects.select_for_update().get(pk=room_id, listing_id=listing_id, listing__owner=request.user)
         except ColocationRoom.DoesNotExist:
             return ok({"message": "Room not found for an owned listing."}, status=status.HTTP_404_NOT_FOUND)
         data = request.data
@@ -161,21 +158,31 @@ class RoomView(APIView):
             except InvalidOperation:
                 return ok({"message": "monthlyRent must be a non-negative amount."}, status=status.HTTP_400_BAD_REQUEST)
         if "isAvailable" in data:
-            room.is_available = str(data["isAvailable"]).lower() in {"true", "1", "yes"} if isinstance(data["isAvailable"], str) else bool(data["isAvailable"])
+            available = str(data["isAvailable"]).lower() in {"true", "1", "yes"} if isinstance(data["isAvailable"], str) else bool(data["isAvailable"])
+            if available != room.is_available:
+                listing = ColocationListing.objects.select_for_update().get(pk=listing_id)
+                listing.available_rooms = max(0, listing.available_rooms + (1 if available else -1))
+                listing.save(update_fields=["available_rooms", "updated_at"])
+                room.is_available = available
         room.save()
         return ok(room_json(room))
 
+    @transaction.atomic
     def delete(self, request, listing_id, room_id):
         try:
-            room = ColocationRoom.objects.get(pk=room_id, listing_id=listing_id, listing__owner=request.user)
+            room = ColocationRoom.objects.select_for_update().get(pk=room_id, listing_id=listing_id, listing__owner=request.user)
         except ColocationRoom.DoesNotExist:
             return ok({"message": "Room not found for an owned listing."}, status=status.HTTP_404_NOT_FOUND)
-        room.is_available = False
-        room.save(update_fields=["is_available"])
+        if room.is_available:
+            listing = ColocationListing.objects.select_for_update().get(pk=listing_id)
+            listing.available_rooms = max(0, listing.available_rooms - 1)
+            listing.save(update_fields=["available_rooms", "updated_at"])
+            room.is_available = False
+            room.save(update_fields=["is_available"])
         return ok({"id": room.pk, "isAvailable": False})
 
 
-class ColocationRequestsView(APIView):
+class ColocationRequestsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -206,7 +213,7 @@ class ColocationRequestsView(APIView):
         return ok({"id": row.pk, "status": row.status}, status=status.HTTP_201_CREATED)
 
 
-class ColocationRequestDecisionView(APIView):
+class ColocationRequestDecisionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, request_id, decision):

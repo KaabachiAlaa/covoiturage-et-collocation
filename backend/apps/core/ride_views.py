@@ -1,11 +1,11 @@
 from datetime import datetime
+from math import asin, cos, radians, sin, sqrt
 from django.db import transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 from .models import DriverProfile, Ride, RidePreferences
 
 
@@ -21,9 +21,24 @@ def as_float(request, *keys):
     return None
 
 
+def haversine_km(lat1, lon1, lat2, lon2):
+    delta_lat = radians(lat2 - lat1)
+    delta_lon = radians(lon2 - lon1)
+    value = sin(delta_lat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(delta_lon / 2) ** 2
+    return 6371 * 2 * asin(sqrt(value))
+
+
+RIDE_STATUS_VALUES = {
+    Ride.Status.SCHEDULED: 0,
+    Ride.Status.CHECKED_IN: 1,
+    Ride.Status.IN_PROGRESS: 2,
+    Ride.Status.COMPLETED: 3,
+    Ride.Status.CANCELLED: 4,
+}
+
+
 def ride_json(ride):
     preferences = getattr(ride, "preferences", None)
-    status_values = {Ride.Status.SCHEDULED: 0, Ride.Status.CHECKED_IN: 1, Ride.Status.IN_PROGRESS: 2, Ride.Status.COMPLETED: 3, Ride.Status.CANCELLED: 4}
     return {
         "rideId": ride.pk,
         "driverUserId": str(ride.driver.user_id),
@@ -40,7 +55,7 @@ def ride_json(ride):
         "availableSeats": ride.available_seats,
         "pricePerSeat": float(ride.price_per_seat),
         "waitingTimeMinutes": ride.waiting_time_minutes,
-        "status": status_values[ride.status],
+        "status": RIDE_STATUS_VALUES[ride.status],
         "musicAllowed": preferences.music_allowed if preferences else False,
         "noSmoking": preferences.no_smoking if preferences else True,
         "petsWelcomed": preferences.pets_welcomed if preferences else False,
@@ -48,7 +63,7 @@ def ride_json(ride):
     }
 
 
-class RideSearchView(APIView):
+class RideSearchView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -79,7 +94,7 @@ class RideSearchView(APIView):
         return ok({"items": items, "page": page, "pageSize": page_size, "totalCount": total, "totalPages": (total + page_size - 1) // page_size})
 
 
-class RideCollectionView(APIView):
+class RideCollectionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     @transaction.atomic
@@ -135,7 +150,7 @@ class RideCollectionView(APIView):
             return ok({"message": f"Invalid ride data: {exc}"}, status=status.HTTP_400_BAD_REQUEST)
 
 
-class RideDetailView(APIView):
+class RideDetailView(ApiView):
     permission_classes = [AllowAny]
     authentication_classes = []
 
@@ -147,7 +162,7 @@ class RideDetailView(APIView):
         return ok(ride_json(ride))
 
 
-class DriverRidesView(APIView):
+class DriverRidesView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, period):
@@ -163,7 +178,7 @@ class DriverRidesView(APIView):
         return ok({"items": items, "page": 1, "pageSize": 100, "totalCount": len(items), "totalPages": 1 if items else 0})
 
 
-class RideActionView(APIView):
+class RideActionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request, ride_id, action):
@@ -182,18 +197,37 @@ class RideActionView(APIView):
             }
             if action not in transitions:
                 return ok({"message": "Ride action not found."}, status=status.HTTP_404_NOT_FOUND)
+            if action != "cancel":
+                try:
+                    latitude = float(request.data["latitude"])
+                    longitude = float(request.data["longitude"])
+                except (KeyError, TypeError, ValueError):
+                    return ok({"message": "Valid latitude and longitude are required for this ride action."}, status=status.HTTP_400_BAD_REQUEST)
+                if not -90 <= latitude <= 90 or not -180 <= longitude <= 180:
+                    return ok({"message": "Coordinates are outside valid ranges."}, status=status.HTTP_400_BAD_REQUEST)
+                target_lat = float(ride.end_latitude if action == "end" else ride.start_latitude)
+                target_lon = float(ride.end_longitude if action == "end" else ride.start_longitude)
+                if haversine_km(latitude, longitude, target_lat, target_lon) > 1:
+                    return ok({"message": "The driver must be within 1 km of the ride checkpoint."}, status=status.HTTP_400_BAD_REQUEST)
             expected, target, timestamp = transitions[action]
             if ride.status != expected:
                 return ok({"message": f"Cannot {action} a ride in state {ride.status}."}, status=status.HTTP_409_CONFLICT)
             ride.status = target
             setattr(ride, timestamp, timezone.now())
             ride.save(update_fields=["status", timestamp, "updated_at"])
-            if action == "cancel":
+            if action in {"cancel", "end"}:
                 from .models import Booking, Notification
-                active_bookings = ride.bookings.select_for_update().filter(status__in=[Booking.Status.PENDING, Booking.Status.ACCEPTED])
+                active_statuses = [Booking.Status.PENDING, Booking.Status.ACCEPTED] if action == "cancel" else [Booking.Status.ACCEPTED]
+                active_bookings = ride.bookings.select_for_update().filter(status__in=active_statuses)
                 for booking in active_bookings:
-                    booking.status = Booking.Status.CANCELLED
-                    booking.cancelled_at = timezone.now()
-                    booking.save(update_fields=["status", "cancelled_at", "updated_at"])
-                    Notification.objects.create(user=booking.passenger, category="ride_cancelled", title="Ride cancelled", body="The driver cancelled this ride.", data={"rideId": ride.pk, "bookingId": booking.pk})
-        return ok({"rideId": ride.pk, "status": ride.status})
+                    if action == "cancel":
+                        booking.status = Booking.Status.CANCELLED
+                        booking.cancelled_at = timezone.now()
+                        notification = ("ride_cancelled", "Ride cancelled", "The driver cancelled this ride.")
+                        booking.save(update_fields=["status", "cancelled_at", "updated_at"])
+                    else:
+                        booking.status = Booking.Status.COMPLETED
+                        notification = ("ride_completed", "Ride completed", "Your ride has been marked as completed.")
+                        booking.save(update_fields=["status", "updated_at"])
+                    Notification.objects.create(user=booking.passenger, category=notification[0], title=notification[1], body=notification[2], data={"rideId": ride.pk, "bookingId": booking.pk})
+        return ok({"rideId": ride.pk, "status": RIDE_STATUS_VALUES[ride.status]})

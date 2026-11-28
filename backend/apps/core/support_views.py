@@ -1,12 +1,11 @@
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.views import APIView
-from .api import ok
+from .api import ApiView, ok
 from .models import Booking, Notification, Review, UserWallet
 
 
-class WalletView(APIView):
+class WalletView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -14,7 +13,7 @@ class WalletView(APIView):
         return ok({"balance": str(wallet.balance), "lockedBalance": str(wallet.locked_balance), "currency": "TND"})
 
 
-class ReviewsView(APIView):
+class ReviewsView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, target, identifier):
@@ -47,7 +46,7 @@ class ReviewsView(APIView):
         return {"id": row.pk, "stars": row.stars, "textReview": row.text_review, "createdAt": row.created_at.isoformat(), "driverName": row.driver.user.full_name, "rideBookingId": row.booking_id}
 
 
-class NotificationCollectionView(APIView):
+class NotificationCollectionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
@@ -59,7 +58,7 @@ class NotificationCollectionView(APIView):
         return {"id": row.pk, "category": row.category, "title": row.title, "body": row.body, "data": row.data, "isRead": row.read_at is not None, "createdAt": row.created_at.isoformat()}
 
 
-class NotificationActionView(APIView):
+class NotificationActionView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, notification_id=None, action=None):
@@ -87,7 +86,7 @@ class NotificationActionView(APIView):
         return ok({"deleted": deleted > 0})
 
 
-class NotificationCountView(APIView):
+class NotificationCountView(ApiView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
