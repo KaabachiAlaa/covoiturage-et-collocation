@@ -1,7 +1,7 @@
 import type { SessionClaims } from "@/types/auth"
 
 /**
- * Auth strategy (matches the ASP.NET backend, which returns JWTs in the JSON body):
+ * Auth strategy for the Django API, which returns JWTs in the JSON body:
  * - The short-lived access token (30 min) lives in memory only.
  * - The refresh token is persisted so the session survives reloads.
  * - Passwords are never stored anywhere.
@@ -61,7 +61,7 @@ export function decodeClaims(token: string | null): SessionClaims | null {
     const data = JSON.parse(json) as Record<string, unknown>
     const rawRoles = data[ROLE_CLAIM] ?? data.role ?? []
     return {
-      userId: String(data.sub ?? data[NAME_ID_CLAIM] ?? ""),
+      userId: String(data.sub ?? data.user_id ?? data[NAME_ID_CLAIM] ?? ""),
       isDriver: String(data.IsDriver ?? "").toLowerCase() === "true",
       roles: Array.isArray(rawRoles) ? rawRoles.map(String) : [String(rawRoles)],
       expiresAt: typeof data.exp === "number" ? data.exp * 1000 : 0,

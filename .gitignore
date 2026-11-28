@@ -389,3 +389,10 @@ Thumbs.db
 next-env.d.ts
 *.tsbuildinfo
 .env*.local
+
+# Python backend local artifacts
+backend/.venv/
+backend/**/__pycache__/
+backend/**/*.py[cod]
+backend/media/
+backend/*.sqlite3

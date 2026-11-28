@@ -98,8 +98,10 @@ export async function refreshAccessToken(): Promise<string | null> {
           if (response.status === 400 || response.status === 401) tokenStore.clear()
           return null
         }
-        const json = (await response.json()) as ApiEnvelope<string>
-        const token = json.data ?? null
+        const json = (await response.json()) as ApiEnvelope<string | { accessToken?: string | null; refreshToken?: string | null }>
+        const payload = json.data
+        const token = typeof payload === "string" ? payload : payload?.accessToken ?? null
+        if (typeof payload === "object" && payload?.refreshToken) tokenStore.setRefreshToken(payload.refreshToken)
         tokenStore.setAccessToken(token)
         return token
       } catch {
@@ -120,9 +122,11 @@ async function parseError(response: Response): Promise<ApiError> {
       title?: string
       errors?: string[] | Record<string, string[]>
     }
-    serverMessage = json.message ?? json.title ?? undefined
+    const responseData = json.data as { message?: string; errors?: string[] } | null | undefined
+    serverMessage = json.message ?? json.title ?? responseData?.message ?? undefined
     if (Array.isArray(json.errors)) details = json.errors
     else if (json.errors && typeof json.errors === "object") details = Object.values(json.errors).flat() as string[]
+    else if (Array.isArray(responseData?.errors)) details = responseData.errors
   } catch {
     // body is not JSON
   }

@@ -12,7 +12,9 @@ import { apiRequest } from "./api-client"
 const BASE = "/api/rides"
 
 export const ridesService = {
-  /** GET /api/rides/search — requires authentication on the backend. */
+  getById: (rideId: number) => apiRequest<RideSearchResult>(`${BASE}/${rideId}`),
+
+  /** Public search over scheduled rides and available seats. */
   search: ({ criteria, ...rest }: RideSearchQuery) =>
     apiRequest<Paginated<RideSearchResult>>(`${BASE}/search`, {
       query: { ...rest, criteria: criteria ? { ...criteria } : undefined },
